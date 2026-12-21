@@ -1,4 +1,5 @@
 import {
+  evaluateFixed,
   isChallengeTitle,
   pageFetch,
   safePageContent,
@@ -128,24 +129,22 @@ export function createLetterboxdAdapter(): SiteAdapter {
       ) {
         return { ok: false, reason: "challenge", detail: title || page.url() };
       }
-      const info = await page.evaluate(() => {
-        const person = (
-          globalThis as { person?: { loggedIn?: boolean; username?: string } }
-        ).person;
-        return {
-          loggedIn: person?.loggedIn === true,
-          username:
-            typeof person?.username === "string" ? person.username : null,
-        };
-      });
-      if (!info.loggedIn || !info.username)
-        return { ok: false, reason: "not_logged_in" };
+      const info = (await evaluateFixed(page, "letterboxdIdentity")) as {
+        loggedIn?: unknown;
+        username?: unknown;
+      } | null;
       if (
-        info.username.toLowerCase() !== config.letterboxdUsername.toLowerCase()
+        info?.loggedIn !== true ||
+        typeof info.username !== "string" ||
+        info.username === ""
       ) {
-        return { ok: false, reason: "wrong_account", observed: info.username };
+        return { ok: false, reason: "not_logged_in" };
       }
-      return { ok: true, observed: info.username };
+      const username = info.username;
+      if (username.toLowerCase() !== config.letterboxdUsername.toLowerCase()) {
+        return { ok: false, reason: "wrong_account", observed: username };
+      }
+      return { ok: true, observed: username };
     },
 
     async read(
@@ -510,23 +509,8 @@ export function createLetterboxdAdapter(): SiteAdapter {
         "letterboxd",
         "https://letterboxd.com/",
       );
-      const csrf = await page.evaluate(() => {
-        try {
-          const token = (globalThis as { supermodelCSRF?: unknown })
-            .supermodelCSRF;
-          if (typeof token === "string" && token) return token;
-        } catch {
-          // Fall through to DOM token.
-        }
-        const meta = document
-          .querySelector('meta[name="csrf-token"]')
-          ?.getAttribute("content");
-        if (meta) return meta;
-        const input = document.querySelector(
-          'input[name="__csrf"]',
-        ) as HTMLInputElement | null;
-        return input?.value ?? "";
-      });
+      const csrfRaw = await evaluateFixed(page, "letterboxdCsrf");
+      const csrf = typeof csrfRaw === "string" ? csrfRaw : "";
       if (!csrf)
         throw new SiteError(
           "auth",

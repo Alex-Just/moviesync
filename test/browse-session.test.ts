@@ -12,7 +12,7 @@ const bigText = `${"F".repeat(50000)}${"G".repeat(10000)}`;
 function fakeBrowse(options: { connected?: boolean } = {}) {
   const calls: string[][] = [];
   let mode: "inline" | "large" = "inline";
-  let contentKey = "";
+  let contentOffset = 0;
   const run: BrowseRunner = async (args) => {
     calls.push(args);
     const [cmd] = args;
@@ -33,25 +33,34 @@ function fakeBrowse(options: { connected?: boolean } = {}) {
       }
       if (
         expression.startsWith(
-          "(() => { const html = document.documentElement.outerHTML;",
+          "(() => { const html = document.documentElement.outerHTML; globalThis.__moviesyncContent = html;",
         )
       ) {
-        contentKey = expression.match(/key: "([^"]+)"/)?.[1] ?? "";
-        return { len: pageHtml.length, key: contentKey };
-      }
-      const htmlSlice = expression.match(
-        /^globalThis\.__moviesyncContent\.key === "([^"]+)" \? globalThis\.__moviesyncContent\.html\.slice\((\d+), (\d+)\) :/,
-      );
-      if (htmlSlice) {
-        assert.equal(htmlSlice[1], contentKey);
-        return pageHtml.slice(Number(htmlSlice[2]), Number(htmlSlice[3]));
+        contentOffset = 0;
+        return { len: pageHtml.length };
       }
       if (
         expression.startsWith(
-          `if (globalThis.__moviesyncContent?.key === "${contentKey}") delete`,
+          "(() => { const s = globalThis.__moviesyncContent;",
         )
+      ) {
+        const part = pageHtml.slice(contentOffset, contentOffset + 50000);
+        contentOffset += 50000;
+        return part;
+      }
+      if (
+        expression ===
+        "delete globalThis.__moviesyncContent; delete globalThis.__moviesyncOffset;"
       )
         return true;
+      if (expression.startsWith("(() => { const person = globalThis.person;"))
+        return { loggedIn: true, username: "sample_user" };
+      if (
+        expression.startsWith(
+          "(() => { try { const token = globalThis.supermodelCSRF;",
+        )
+      )
+        return "test-csrf";
       const fetchSlice = expression.match(
         /^globalThis\.__moviesyncFetches\["fetch-key"\]\.slice\((\d+), (\d+)\)$/,
       );
@@ -83,7 +92,6 @@ function fakeBrowse(options: { connected?: boolean } = {}) {
           key: "fetch-key",
         };
       }
-      if (expression.includes("__fn(41)")) return 42;
       throw new Error(
         `unexpected eval expression: ${expression.slice(0, 120)}`,
       );
@@ -161,12 +169,20 @@ test("pageFor, ensureTab, title/content chunking, newPage and group cleanup", as
   );
 });
 
-test("evaluate serializes functions and remoteFetch chunks large responses", async () => {
+test("evaluateFixed uses fixed page expressions and remoteFetch chunks large responses", async () => {
   const fake = fakeBrowse();
   const session = await ExistingChromeSession.open({ run: fake.run });
   const page = await session.pageFor("criticker", "https://example.test/");
 
-  assert.equal(await page.evaluate((value: number) => value + 1, 41), 42);
+  assert.deepEqual(await page.evaluateFixed("letterboxdIdentity"), {
+    loggedIn: true,
+    username: "sample_user",
+  });
+  assert.equal(await page.evaluateFixed("letterboxdCsrf"), "test-csrf");
+  await assert.rejects(
+    async () => page.evaluate((value: number) => value + 1, 41),
+    /only supports remote fetch evaluation/,
+  );
 
   const payload = {
     url: "https://example.test/api",

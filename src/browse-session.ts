@@ -16,6 +16,14 @@ export interface ExistingChromeOptions {
 const RESULT_CHUNK = 50000;
 const INLINE_LIMIT = 25000;
 
+// Fixed page-context expressions used by adapters through ExistingChromePage.
+// Keeping these literal avoids interpolating values into evaluated scripts.
+const FIXED_PAGE_EXPRESSIONS = {
+  letterboxdIdentity:
+    "(() => { const person = globalThis.person; return { loggedIn: person?.loggedIn === true, username: typeof person?.username === 'string' ? person.username : null }; })()",
+  letterboxdCsrf: `(() => { try { const token = globalThis.supermodelCSRF; if (typeof token === 'string' && token) return token; } catch {} const meta = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'); if (meta) return meta; const input = document.querySelector('input[name="__csrf"]'); return input?.value ?? ''; })()`,
+} as const;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -117,42 +125,46 @@ export class ExistingChromePage {
       lastLength = Number.isFinite(length) ? length : -1;
       await sleep(150);
     }
-    const key = `content-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const meta = (await this.session.evalValue(
       this.tab,
-      `(() => { const html = document.documentElement.outerHTML; globalThis.__moviesyncContent = { key: ${JSON.stringify(key)}, html }; return { len: html.length, key: ${JSON.stringify(key)} }; })()`,
-    )) as { len?: unknown; key?: unknown } | undefined;
+      "(() => { const html = document.documentElement.outerHTML; globalThis.__moviesyncContent = html; globalThis.__moviesyncOffset = 0; return { len: html.length }; })()",
+    )) as { len?: unknown } | undefined;
     const length = Number(meta?.len);
-    if (!Number.isFinite(length) || length < 0 || meta?.key !== key) {
+    if (!Number.isFinite(length) || length < 0) {
       throw new Error("Could not capture page content from existing Chrome");
     }
     let html = "";
     try {
       for (let start = 0; start < length; start += RESULT_CHUNK) {
-        const end = Math.min(length, start + RESULT_CHUNK);
         const part = await this.session.evalValue(
           this.tab,
-          `globalThis.__moviesyncContent.key === ${JSON.stringify(key)} ? globalThis.__moviesyncContent.html.slice(${start}, ${end}) : (() => { throw new Error('content snapshot replaced'); })()`,
+          "(() => { const s = globalThis.__moviesyncContent; const o = globalThis.__moviesyncOffset || 0; globalThis.__moviesyncOffset = o + 50000; return typeof s === 'string' ? s.slice(o, o + 50000) : null; })()",
         );
-        if (typeof part !== "string")
+        if (typeof part !== "string") {
           throw new Error(
             "Could not read a page content chunk from existing Chrome",
           );
+        }
         html += part;
       }
     } finally {
       await this.session
         .evalValue(
           this.tab,
-          `if (globalThis.__moviesyncContent?.key === ${JSON.stringify(key)}) delete globalThis.__moviesyncContent;`,
+          "delete globalThis.__moviesyncContent; delete globalThis.__moviesyncOffset;",
         )
         .catch(() => {});
+    }
+    if (html.length !== length) {
+      throw new Error(
+        "Could not read complete page content from existing Chrome",
+      );
     }
     return html;
   }
 
   async evaluate(
-    fn: (...args: never[]) => unknown,
+    _fn: (...args: never[]) => unknown,
     arg?: unknown,
   ): Promise<unknown> {
     if (
@@ -172,9 +184,13 @@ export class ExistingChromePage {
         },
       );
     }
-    const source = fn.toString();
-    const expression = `(async () => { const __fn = (${source}); return await __fn(${JSON.stringify(arg ?? null)}); })()`;
-    return this.session.evalValue(this.tab, expression);
+    throw new Error("Existing Chrome only supports remote fetch evaluation");
+  }
+
+  async evaluateFixed(
+    kind: "letterboxdIdentity" | "letterboxdCsrf",
+  ): Promise<unknown> {
+    return this.session.evalValue(this.tab, FIXED_PAGE_EXPRESSIONS[kind]);
   }
 }
 

@@ -92,6 +92,48 @@ export async function safePageContent(
     : new Error("Could not read page content");
 }
 
+export type FixedPageProbe = "letterboxdIdentity" | "letterboxdCsrf";
+
+/** Read one fixed, app-defined value from either a Playwright page or an ExistingChromePage. */
+export async function evaluateFixed(
+  page: Page,
+  probe: FixedPageProbe,
+): Promise<unknown> {
+  const existing = page as unknown as {
+    evaluateFixed?: (kind: FixedPageProbe) => Promise<unknown>;
+  };
+  if (typeof existing.evaluateFixed === "function") {
+    return existing.evaluateFixed(probe);
+  }
+  if (probe === "letterboxdIdentity") {
+    return page.evaluate(() => {
+      const person = (
+        globalThis as { person?: { loggedIn?: boolean; username?: string } }
+      ).person;
+      return {
+        loggedIn: person?.loggedIn === true,
+        username: typeof person?.username === "string" ? person.username : null,
+      };
+    });
+  }
+  return page.evaluate(() => {
+    try {
+      const token = (globalThis as { supermodelCSRF?: unknown }).supermodelCSRF;
+      if (typeof token === "string" && token) return token;
+    } catch {
+      // Fall through to DOM token.
+    }
+    const meta = document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute("content");
+    if (meta) return meta;
+    const input = document.querySelector(
+      'input[name="__csrf"]',
+    ) as HTMLInputElement | null;
+    return input?.value ?? "";
+  });
+}
+
 export async function pageFetch(
   page: Page,
   url: string,

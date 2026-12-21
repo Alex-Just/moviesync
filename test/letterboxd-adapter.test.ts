@@ -176,7 +176,7 @@ test("Letterboxd read recovers from a fetch challenge by loading the listing pag
   const store = new StateStore(":memory:");
   const snap = await createLetterboxdAdapter().read(session, CONFIG, store);
   assert.ok(
-    pageForCalls.includes(page2Url),
+    pageForCalls.some((url) => url === page2Url),
     "should navigate the tab to the challenged listing page",
   );
   assert.deepEqual([...snap.filmsByImdb.keys()].sort(), [

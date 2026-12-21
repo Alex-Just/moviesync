@@ -80,7 +80,6 @@ test("parseImdbRatingsPage fails closed on malformed data", () => {
     ratingsHtml
       .replace('"totalItems":3', '"totalItems":0')
       .replace('"total":3', '"total":0'),
-    ratingsHtml.replace('"content"', '"content"'),
   ];
   assert.throws(() => parseImdbRatingsPage(cases[0]!), SiteError);
   assert.throws(() => parseImdbRatingsPage(cases[1]!), SiteError);
