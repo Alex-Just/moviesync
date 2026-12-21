@@ -1,0 +1,19 @@
+node_modules/
+.DS_Store
+*.log
+.superpowers/
+coverage/
+.vscode/
+.idea/
+
+# Local configuration (handles are personal even though they are not secrets).
+config.json
+.env
+.env.*
+!.env.example
+
+# Runtime data if MOVIESYNC_HOME is pointed inside the repository.
+*.sqlite3
+chrome-profile/
+chrome.json
+sync.lock

@@ -1,0 +1,73 @@
+{
+  "data": {
+    "userProfileBySocialAlias": {
+      "userData": {
+        "movieReactions": {
+          "total": 42,
+          "limit": 20,
+          "offset": 0,
+          "items": [
+            {
+              "movie": {
+                "__typename": "Film",
+                "id": 258687,
+                "title": {
+                  "localized": "Интерстеллар",
+                  "original": "Interstellar"
+                },
+                "productionYear": 2014
+              },
+              "reactions": [
+                {
+                  "__typename": "Vote",
+                  "value": 10,
+                  "votedAt": "2025-12-14T20:52:32Z"
+                },
+                {
+                  "__typename": "Watched",
+                  "watched": true,
+                  "updatedAt": "2015-04-19T19:55:25Z"
+                }
+              ]
+            },
+            {
+              "movie": {
+                "__typename": "Film",
+                "id": 843650,
+                "title": {
+                  "localized": "Мстители: Финал",
+                  "original": "Avengers: Endgame"
+                },
+                "productionYear": 2019
+              },
+              "reactions": [{ "__typename": "Watched", "watched": true }]
+            },
+            {
+              "movie": {
+                "__typename": "TvSeries",
+                "id": 723959,
+                "title": {
+                  "localized": "Во все тяжкие",
+                  "original": "Breaking Bad"
+                }
+              },
+              "reactions": [{ "__typename": "Vote", "value": 8 }]
+            },
+            {
+              "movie": {
+                "__typename": "Film",
+                "id": 505851,
+                "title": {
+                  "localized": "Грань будущего",
+                  "original": "Edge of Tomorrow"
+                },
+                "productionYear": 2014
+              },
+              "reactions": [{ "__typename": "Vote", "value": 9 }]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

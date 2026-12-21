@@ -1,0 +1,23 @@
+{
+  "result": true,
+  "data": [
+    {
+      "lid": "2aHi",
+      "uid": "film:51778",
+      "type": "film",
+      "typeName": "film",
+      "id": 51778,
+      "name": "The Shawshank Redemption",
+      "releaseYear": 1994,
+      "slug": "the-shawshank-redemption"
+    },
+    {
+      "lid": "jWw",
+      "type": "film",
+      "id": 807783,
+      "name": "Hope Springs Eternal: A Look Back at The Shawshank Redemption",
+      "releaseYear": 2004,
+      "slug": "hope-springs-eternal-a-look-back-at-the-shawshank-redemption"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "moviesync",
+  "version": "0.1.0",
+  "description": "Keep film ratings in sync across Criticker, IMDb, Kinopoisk and Letterboxd by filling missing ratings only.",
+  "license": "MIT",
+  "author": "Alex-Just",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Alex-Just/moviesync.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Alex-Just/moviesync/issues"
+  },
+  "homepage": "https://github.com/Alex-Just/moviesync#readme",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "moviesync": "./src/cli.ts"
+  },
+  "scripts": {
+    "moviesync": "node src/cli.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
