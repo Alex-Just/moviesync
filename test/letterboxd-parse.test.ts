@@ -307,7 +307,7 @@ test("parseLetterboxdFilmPage extracts exact IMDb and TMDB IDs", () => {
   );
 });
 
-test("parseLetterboxdAutocomplete maps candidates and rejects other shapes", () => {
+test("parseLetterboxdAutocomplete maps valid candidates, skips malformed entries and rejects other shapes", () => {
   const rows = parseLetterboxdAutocomplete(autoJson);
   assert.deepEqual(rows, [
     {
@@ -326,12 +326,16 @@ test("parseLetterboxdAutocomplete maps candidates and rejects other shapes", () 
     },
   ]);
   assert.deepEqual(parseLetterboxdAutocomplete({ data: [] }), []);
-  assert.throws(() => parseLetterboxdAutocomplete({ results: [] }), SiteError);
-  assert.throws(
-    () =>
-      parseLetterboxdAutocomplete({
-        data: [{ id: "not-number", slug: "x", name: "X" }],
-      }),
-    SiteError,
+  assert.deepEqual(
+    parseLetterboxdAutocomplete({
+      data: [
+        { id: 631410, name: "No Slug Entry", slug: null },
+        { id: "not-number", slug: "x", name: "Bad Id" },
+        null,
+        { id: 42, slug: "valid-film", name: "Valid Film", releaseYear: 2001 },
+      ],
+    }),
+    [{ filmId: "42", slug: "valid-film", name: "Valid Film", year: 2001 }],
   );
+  assert.throws(() => parseLetterboxdAutocomplete({ results: [] }), SiteError);
 });

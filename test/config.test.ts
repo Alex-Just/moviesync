@@ -8,7 +8,7 @@ import { loadConfig, resolvePaths } from "../src/config.ts";
 const tmp = mkdtempSync(path.join(os.tmpdir(), "moviesync-config-"));
 test.after(() => rmSync(tmp, { recursive: true, force: true }));
 
-test("loadConfig reads and validates the four handles", () => {
+test("loadConfig reads and validates the five handles", () => {
   const file = path.join(tmp, "config.json");
   writeFileSync(
     file,
@@ -17,6 +17,7 @@ test("loadConfig reads and validates the four handles", () => {
       imdbUserId: "ur12345678",
       kinopoiskUserId: "1234567",
       letterboxdUsername: "sample_user",
+      movielensUsername: "sample_movielens",
     }),
   );
   const cfg = loadConfig(file);
@@ -24,6 +25,7 @@ test("loadConfig reads and validates the four handles", () => {
   assert.equal(cfg.imdbUserId, "ur12345678");
   assert.equal(cfg.kinopoiskUserId, "1234567");
   assert.equal(cfg.letterboxdUsername, "sample_user");
+  assert.equal(cfg.movielensUsername, "sample_movielens");
 });
 
 test("loadConfig rejects malformed or incomplete files", () => {
@@ -38,18 +40,34 @@ test("loadConfig rejects malformed or incomplete files", () => {
       imdbUserId: "b",
       kinopoiskUserId: "abc",
       letterboxdUsername: "d",
+      movielensUsername: "e",
     }),
     JSON.stringify({
       critickerUsername: "a",
       imdbUserId: "b",
       kinopoiskUserId: "123",
       letterboxdUsername: "",
+      movielensUsername: "e",
     }),
     JSON.stringify({
       critickerUsername: 5,
       imdbUserId: "b",
       kinopoiskUserId: "123",
       letterboxdUsername: "d",
+      movielensUsername: "e",
+    }),
+    JSON.stringify({
+      critickerUsername: "a",
+      imdbUserId: "b",
+      kinopoiskUserId: "123",
+      letterboxdUsername: "d",
+    }),
+    JSON.stringify({
+      critickerUsername: "a",
+      imdbUserId: "b",
+      kinopoiskUserId: "123",
+      letterboxdUsername: "d",
+      movielensUsername: "bad user",
     }),
   ]) {
     writeFileSync(bad, contents);

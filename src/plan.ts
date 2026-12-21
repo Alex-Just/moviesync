@@ -292,12 +292,14 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
     kinopoisk: 0,
     criticker: 0,
     imdb: 0,
+    movielens: 0,
   };
   const perSourcePlanned = {
     letterboxd: 0,
     kinopoisk: 0,
     criticker: 0,
     imdb: 0,
+    movielens: 0,
   };
   for (const candidate of candidates) {
     perTargetPlanned[candidate.target] += 1;

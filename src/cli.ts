@@ -18,6 +18,7 @@ import { createCritickerAdapter } from "./sites/criticker.ts";
 import { createImdbAdapter } from "./sites/imdb.ts";
 import { createKinopoiskAdapter } from "./sites/kinopoisk.ts";
 import { createLetterboxdAdapter } from "./sites/letterboxd.ts";
+import { createMovielensAdapter } from "./sites/movielens.ts";
 import { StateStore } from "./state.ts";
 import type { SiteAdapter } from "./types.ts";
 
@@ -37,17 +38,17 @@ export interface CliArgs {
 const COMMANDS = new Set(["check", "sync", "login"]);
 
 export function usage(): string {
-  return `Moviesync — fill missing film ratings across Criticker, IMDb, Kinopoisk and Letterboxd.
+  return `Moviesync — fill missing film and TV ratings across Criticker, IMDb, Kinopoisk, Letterboxd and MovieLens.
 
 Usage:
-  moviesync login                 Open the app's Chrome window and wait until all four sites are logged in
+  moviesync login                 Open the app's Chrome window and wait until all five sites are logged in
   moviesync check [options]       Read-only: show what would be added
   moviesync sync [options]        Preview, confirm, then add missing ratings
 
 Options:
   --yes               Apply sync without asking for confirmation
   --limit <n>         Apply at most n additions (check and sync)
-  --verbose           List every planned addition and differing film
+  --verbose           List every planned addition and differing title
   --config <path>     Config file path (default: config.json)
   --home <path>       Data directory (default: ~/.moviesync)
   --existing          Use your already-open Chrome via the browse extension (no separate login)
@@ -215,6 +216,7 @@ export async function main(
       kinopoisk: createKinopoiskAdapter(),
       criticker: createCritickerAdapter(),
       imdb: createImdbAdapter(),
+      movielens: createMovielensAdapter(),
     };
 
     const ctx: CommandContext = {

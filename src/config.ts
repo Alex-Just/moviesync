@@ -7,6 +7,7 @@ export interface Config {
   imdbUserId: string;
   kinopoiskUserId: string;
   letterboxdUsername: string;
+  movielensUsername: string;
 }
 
 export interface AppPaths {
@@ -29,6 +30,7 @@ const CONFIG_KEYS: (keyof Config)[] = [
   "imdbUserId",
   "kinopoiskUserId",
   "letterboxdUsername",
+  "movielensUsername",
 ];
 
 export function loadConfig(configPath: string): Config {
@@ -70,11 +72,17 @@ export function loadConfig(configPath: string): Config {
       `Config ${configPath}: "letterboxdUsername" has an unexpected format`,
     );
   }
+  if (!/^[A-Za-z0-9_.-]+$/.test(obj.movielensUsername as string)) {
+    throw new Error(
+      `Config ${configPath}: "movielensUsername" has an unexpected format`,
+    );
+  }
   return {
     critickerUsername: obj.critickerUsername as string,
     imdbUserId: obj.imdbUserId as string,
     kinopoiskUserId: obj.kinopoiskUserId as string,
     letterboxdUsername: obj.letterboxdUsername as string,
+    movielensUsername: obj.movielensUsername as string,
   };
 }
 

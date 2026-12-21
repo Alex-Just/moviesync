@@ -1,0 +1,4 @@
+movie_id,imdb_id,tmdb_id,rating,average_rating,title
+318,0111161,278,5.0,4.4,The Shawshank Redemption (1994)
+2288,0084787,1091,4.5,4.2,The Thing (1982)
+99,,0,2.5,3.1,No IMDb Movie (2001)

@@ -58,6 +58,7 @@ function snapshots(
     kinopoisk: overrides.kinopoisk ?? snap("kinopoisk"),
     criticker: overrides.criticker ?? snap("criticker"),
     imdb: overrides.imdb ?? snap("imdb"),
+    movielens: overrides.movielens ?? snap("movielens"),
   };
 }
 
@@ -88,35 +89,37 @@ test("fills missing sites using priority source, sorted order and limit", async 
   };
 
   const full = await planAdditions({ snapshots: s, resolveTarget });
-  assert.equal(full.actions.length, 2);
-  assert.equal(full.allPlannedCount, 2);
+  assert.equal(full.actions.length, 3);
+  assert.equal(full.allPlannedCount, 3);
   assert.deepEqual(
     full.actions.map((a) => a.target),
-    ["kinopoisk", "criticker"],
+    ["kinopoisk", "criticker", "movielens"],
   );
   assert.deepEqual(
     full.actions.map((a) => a.source),
-    ["letterboxd", "letterboxd"],
+    ["letterboxd", "letterboxd", "letterboxd"],
   );
   assert.deepEqual(
     full.actions.map((a) => a.normalized),
-    [9, 9],
+    [9, 9, 9],
   );
   assert.deepEqual(
     full.actions.map((a) => a.targetValue),
-    [9, 90],
+    [9, 90, 4.5],
   );
   assert.deepEqual(full.perTargetPlanned, {
     letterboxd: 0,
     kinopoisk: 1,
     criticker: 1,
     imdb: 0,
+    movielens: 1,
   });
   assert.deepEqual(full.perSourcePlanned, {
-    letterboxd: 2,
+    letterboxd: 3,
     kinopoisk: 0,
     criticker: 0,
     imdb: 0,
+    movielens: 0,
   });
   assert.equal(full.complete, 0);
   assert.equal(full.differingComplete.length, 0);
@@ -131,27 +134,30 @@ test("fills missing sites using priority source, sorted order and limit", async 
   });
   assert.equal(limited.actions.length, 1);
   assert.equal(limited.actions[0]?.target, "kinopoisk");
-  assert.equal(limited.allPlannedCount, 2);
+  assert.equal(limited.allPlannedCount, 3);
   assert.deepEqual(limited.perTargetPlanned, {
     letterboxd: 0,
     kinopoisk: 1,
     criticker: 1,
     imdb: 0,
+    movielens: 1,
   });
   assert.deepEqual(limited.perSourcePlanned, {
-    letterboxd: 2,
+    letterboxd: 3,
     kinopoisk: 0,
     criticker: 0,
     imdb: 0,
+    movielens: 0,
   });
 });
 
-test("never plans anything when all four sites already rate a film, even with differing values", async () => {
+test("never plans anything when all five sites already rate a film, even with differing values", async () => {
   const s = snapshots({
     letterboxd: snap("letterboxd", [row("letterboxd", "tt1", 10)]),
     kinopoisk: snap("kinopoisk", [row("kinopoisk", "tt1", 8)]),
     criticker: snap("criticker", [row("criticker", "tt1", 9)]),
     imdb: snap("imdb", [row("imdb", "tt1", 7)]),
+    movielens: snap("movielens", [row("movielens", "tt1", 6)]),
   });
   let called = 0;
   const plan = await planAdditions({
@@ -170,6 +176,7 @@ test("never plans anything when all four sites already rate a film, even with di
     kinopoisk: 8,
     criticker: 9,
     imdb: 7,
+    movielens: 6,
   });
 });
 
@@ -186,6 +193,7 @@ test("native-key guard treats an unmapped target row as already rated", async ()
     letterboxd: snap("letterboxd", [row("letterboxd", "tt1", 8)]),
     kinopoisk: snap("kinopoisk", [row("kinopoisk", "tt1", 8)]),
     imdb: snap("imdb", [row("imdb", "tt1", 8)]),
+    movielens: snap("movielens", [row("movielens", "tt1", 8)]),
     criticker: snap("criticker", [nativeOnly], {
       unresolved: [
         {
@@ -226,7 +234,7 @@ test("conflicting rows on a source site are withheld and reported", async () => 
   assert.equal(plan.conflicts.length, 1);
   assert.equal(plan.conflicts[0]?.site, "kinopoisk");
   assert.match(plan.conflicts[0]?.reason ?? "", /8.*9|9.*8/);
-  assert.equal(plan.unresolved.length, 3);
+  assert.equal(plan.unresolved.length, 4);
 
   const withLetterboxd = snapshots({
     kinopoisk: snap("kinopoisk", [
@@ -241,15 +249,15 @@ test("conflicting rows on a source site are withheld and reported", async () => 
   });
   assert.deepEqual(
     plan2.actions.map((a) => a.target),
-    ["criticker", "imdb"],
+    ["criticker", "imdb", "movielens"],
   );
   assert.deepEqual(
     plan2.actions.map((a) => a.source),
-    ["letterboxd", "letterboxd"],
+    ["letterboxd", "letterboxd", "letterboxd"],
   );
   assert.deepEqual(
     plan2.actions.map((a) => a.normalized),
-    [10, 10],
+    [10, 10, 10],
   );
   assert.equal(
     plan2.actions.some((a) => a.target === "letterboxd"),
@@ -271,9 +279,9 @@ test("failed target resolution becomes unresolved and blocks nothing else", asyn
   });
   assert.deepEqual(
     plan.actions.map((a) => a.target),
-    ["kinopoisk", "imdb"],
+    ["kinopoisk", "imdb", "movielens"],
   );
-  assert.equal(plan.allPlannedCount, 2);
+  assert.equal(plan.allPlannedCount, 3);
   assert.equal(plan.unresolved.length, 1);
   assert.equal(plan.unresolved[0]?.target, "criticker");
   assert.equal(plan.unresolved[0]?.imdbId, "tt1");
@@ -289,6 +297,7 @@ test("duplicate rows with equal values collapse into a valid source", async () =
     kinopoisk: snap("kinopoisk", [row("kinopoisk", "tt1", 7)]),
     criticker: snap("criticker", [row("criticker", "tt1", 7)]),
     imdb: snap("imdb", [row("imdb", "tt1", 7)]),
+    movielens: snap("movielens", [row("movielens", "tt1", 7)]),
   });
   const plan = await planAdditions({
     snapshots: s,
@@ -405,11 +414,11 @@ test("priority option and site ordering are respected", async () => {
   });
   assert.deepEqual(
     plan.actions.map((a) => a.source),
-    ["imdb", "imdb"],
+    ["imdb", "imdb", "imdb"],
   );
   assert.deepEqual(
     plan.actions.map((a) => a.normalized),
-    [6, 6],
+    [6, 6, 6],
   );
   for (const action of plan.actions) {
     assert.equal(
@@ -489,6 +498,7 @@ test("plans TV only across Kinopoisk, Criticker and IMDb, never Letterboxd", asy
     kinopoisk: 1,
     criticker: 0,
     imdb: 1,
+    movielens: 0,
   });
 });
 
@@ -603,4 +613,61 @@ test("targetHasExpectedRating and isTargetRated recognize TV rows by native key 
     matches: true,
   });
   assert.equal(targetHasExpectedRating(snapWithTv, imdbRef, 8).matches, false);
+});
+
+test("MovieLens is a film-only target and the lowest source priority", async () => {
+  const fromImdb = await planAdditions({
+    snapshots: snapshots({
+      imdb: snap("imdb", [row("imdb", "tt1", 6)]),
+      movielens: snap("movielens", [row("movielens", "tt1", 9)]),
+    }),
+    resolveTarget: async (t, f) => refFor(t, f),
+  });
+  assert.deepEqual(
+    fromImdb.actions.map((a) => a.target),
+    ["letterboxd", "kinopoisk", "criticker"],
+  );
+  assert.ok(fromImdb.actions.every((a) => a.source === "imdb"));
+  assert.ok(fromImdb.actions.every((a) => a.normalized === 6));
+  assert.equal(
+    fromImdb.actions.some((a) => a.target === "movielens"),
+    false,
+  );
+
+  const fromMovielens = await planAdditions({
+    snapshots: snapshots({
+      movielens: snap("movielens", [row("movielens", "tt1", 9)]),
+    }),
+    resolveTarget: async (t, f) => refFor(t, f),
+  });
+  assert.deepEqual(
+    fromMovielens.actions.map((a) => a.target),
+    ["letterboxd", "kinopoisk", "criticker", "imdb"],
+  );
+  assert.ok(fromMovielens.actions.every((a) => a.source === "movielens"));
+  assert.equal(
+    fromMovielens.actions.find((a) => a.target === "movielens"),
+    undefined,
+  );
+});
+
+test("MovieLens never participates in TV planning", async () => {
+  const s = snapshots({
+    kinopoisk: snap("kinopoisk", [tvRow("kinopoisk", "ttShow", 9)]),
+  });
+  const calls: Site[] = [];
+  const plan = await planAdditions({
+    snapshots: s,
+    resolveTarget: async (target, film) => {
+      calls.push(target);
+      return refFor(target, film);
+    },
+  });
+  assert.deepEqual(calls, ["criticker", "imdb"]);
+  assert.deepEqual(
+    plan.actions.map((a) => a.target),
+    ["criticker", "imdb"],
+  );
+  assert.equal(plan.perTargetPlanned.movielens, 0);
+  assert.equal(plan.tvConsidered, 1);
 });
