@@ -7,12 +7,18 @@ export function makeSnapshot(
 ): SiteSnapshot {
   const nativeKeys = new Set<string>();
   const filmsByImdb = new Map<string, RatedRow[]>();
+  const tvByImdb = new Map<string, RatedRow[]>();
   let excludedTv = 0;
 
   for (const row of rows) {
     nativeKeys.add(row.nativeKey);
     if (row.kind === "tv") {
       excludedTv += 1;
+      if (row.imdbId) {
+        const list = tvByImdb.get(row.imdbId);
+        if (list) list.push(row);
+        else tvByImdb.set(row.imdbId, [row]);
+      }
       continue;
     }
     if (row.kind === "film" && row.imdbId) {
@@ -27,6 +33,7 @@ export function makeSnapshot(
     ratedRows: [...rows],
     nativeKeys,
     filmsByImdb,
+    tvByImdb,
     ignoredUnrated: opts.ignoredUnrated ?? 0,
     excludedTv,
     unresolved: [...(opts.unresolved ?? [])],

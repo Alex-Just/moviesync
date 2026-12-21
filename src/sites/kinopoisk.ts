@@ -29,6 +29,7 @@ import {
   kpMobileVariables,
 } from "./kinopoisk-query.ts";
 import {
+  kinopoiskKind,
   kinopoiskRows,
   parseKinopoiskPage,
   resolveKinopoiskIdentity,
@@ -41,8 +42,9 @@ import { classifyNonJsonWrite, classifyWriteHttp } from "./write-errors.ts";
 const PAGE_SIZE = 20;
 const READ_WORKERS = 5;
 
-function isFilmLike(typename: string | undefined): boolean {
-  return typename === "Film" || typename === "Video";
+function isSupportedTitle(typename: string | undefined): boolean {
+  const kind = kinopoiskKind(typename);
+  return kind === "film" || kind === "tv";
 }
 
 function graphqlHeaders(json: boolean): Record<string, string> {
@@ -238,11 +240,16 @@ export function createKinopoiskAdapter(): SiteAdapter {
       const missing: string[] = [];
       const infoById = new Map<
         string,
-        { title: string; originalTitle?: string; year?: number }
+        {
+          title: string;
+          originalTitle?: string;
+          year?: number;
+          kind: "film" | "tv";
+        }
       >();
       for (const item of items) {
         const movie = item.movie;
-        if (!isFilmLike(movie.__typename)) continue;
+        if (!isSupportedTitle(movie.__typename)) continue;
         if (
           !item.reactions.some(
             (reaction) =>
@@ -257,13 +264,15 @@ export function createKinopoiskAdapter(): SiteAdapter {
           titleObj.localized ||
           titleObj.russian ||
           `Kinopoisk ${id}`;
+        const yearRaw = movie.productionYear ?? movie.fallbackYear;
         infoById.set(id, {
           title,
           originalTitle: titleObj.original,
           year:
-            typeof movie.productionYear === "number"
-              ? movie.productionYear
+            typeof yearRaw === "number" && Number.isInteger(yearRaw)
+              ? yearRaw
               : undefined,
+          kind: kinopoiskKind(movie.__typename) === "tv" ? "tv" : "film",
         });
         const cached = store.getLink("kinopoisk", id);
         if (cached?.imdbId) {
@@ -289,7 +298,7 @@ export function createKinopoiskAdapter(): SiteAdapter {
               title: info?.title,
               originalTitle: info?.originalTitle,
               year: info?.year,
-              kind: "film",
+              kind: info?.kind ?? "film",
               siteRef: { movieId: id },
             });
           } else {
@@ -357,7 +366,7 @@ export function createKinopoiskAdapter(): SiteAdapter {
         title: film.title,
         originalTitle: film.originalTitle,
         year: film.year,
-        kind: "film",
+        kind: film.kind ?? "film",
         siteRef: { movieId: kpId },
       });
       return {

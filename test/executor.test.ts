@@ -75,8 +75,11 @@ function planOf(actions: AddAction[]): PlanResult {
     actions,
     allPlannedCount: actions.length,
     filmsConsidered: actions.length,
+    tvConsidered: 0,
     complete: 0,
+    tvComplete: 0,
     differingComplete: [],
+    differingTvComplete: [],
     alreadyRatedNative: 0,
     perTargetPlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
     perSourcePlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
@@ -232,6 +235,44 @@ test("happy path writes once per site and verifies both ratings", async () => {
   assert.deepEqual(
     rows.map((r) => r.status),
     ["verified", "verified"],
+  );
+  store.close();
+});
+
+test("TV actions write once and verify against TV snapshot rows", async () => {
+  const tvAction: AddAction = {
+    ...action("imdb", "ttShow", 8),
+    kind: "tv",
+    title: "A Show",
+    source: "criticker",
+  };
+  const imdbFake = new FakeSite("imdb");
+  imdbFake.persistOnWrite = false;
+  imdbFake.onWrite = (_call, _ref, _value, self) => {
+    self.present.push({
+      site: "imdb",
+      nativeKey: "ttShow",
+      rawValue: 8,
+      normalized: 8,
+      imdbId: "ttShow",
+      kind: "tv",
+      title: "A Show",
+    });
+    return "ok";
+  };
+  const { dbPath, store, runId, bySite, opts } = setup([tvAction], {
+    imdb: imdbFake,
+  });
+  const result = await applyPlan(opts, planOf([tvAction]), runId);
+  assert.equal(result.applied, 1);
+  assert.equal(result.verified, 1);
+  assert.equal(result.unverified, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(bySite.imdb.writes.length, 1);
+  assert.equal(bySite.imdb.writes[0]?.value, 8);
+  assert.deepEqual(
+    dbActions(dbPath).map((row) => row.status),
+    ["verified"],
   );
   store.close();
 });

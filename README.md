@@ -2,14 +2,16 @@
 
 [![CI](https://github.com/Alex-Just/moviesync/actions/workflows/ci.yml/badge.svg)](https://github.com/Alex-Just/moviesync/actions/workflows/ci.yml)
 
-A small local CLI that fills **missing** film ratings across four accounts so a film rated on any one site gets the nearest equivalent rating on the others:
+A small local CLI that fills **missing** film and TV ratings across four accounts so a title rated on one site gets the nearest equivalent rating on the others where that kind of title is supported:
 
 - Criticker
 - IMDb
 - Kinopoisk
 - Letterboxd
 
-It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Films without a rating (watched-only, watchlist) are ignored completely.
+Films sync across all four sites. TV shows sync across Kinopoisk, Criticker and IMDb; Letterboxd carries films only and is never a TV target or source.
+
+It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Titles without a rating (watched-only, watchlist) are ignored completely.
 
 ## Requirements
 
@@ -49,7 +51,7 @@ moviesync login               # opens Chrome with the app's own profile; log in 
 moviesync check               # read-only preview of what would be added
 moviesync sync --limit 5      # optional: apply the first five additions only
 moviesync sync                # preview, confirm, apply the rest
-moviesync check --verbose     # list every planned addition and every differing film
+moviesync check --verbose     # list every planned addition and every differing title
 ```
 
 `moviesync login` opens four login tabs in a dedicated Chrome window and polls until all four accounts match `config.json`. You can close it with Ctrl-C and run it again later. It never asks for, reads, or stores passwords.
@@ -100,13 +102,15 @@ Data lives in `~/.moviesync` (override with `--home` or `MOVIESYNC_HOME`):
 
 ### Additive only
 
-For every film rated on at least one site:
+For every film rated on at least one site, and every TV show rated on at least one TV-capable site:
 
 1. If a site already has a rating, it is left untouched even when values differ.
-2. If a site has no rating, one is added using the first available source in priority order: **Letterboxd → Kinopoisk → Criticker → IMDb**.
-3. Before writing, the target is re-read; the action is skipped if the film now has a rating under either its IMDb ID **or** its site-native ID (this catches target rows whose IMDb ID is missing or whose type is unknown).
-4. Each write is verified by re-reading the target. A film marked watched-but-unrated on the target is still filled with a rating.
-5. Running again is idempotent: verified/now-rated films are never planned again.
+2. If a supported site has no rating, one is added using the first available source in priority order:
+   - **Films:** Letterboxd → Kinopoisk → Criticker → IMDb
+   - **TV:** Kinopoisk → Criticker → IMDb
+3. Before writing, the target is re-read; the action is skipped if the title now has a rating under either its IMDb ID **or** its site-native ID (this catches target rows whose IMDb ID is missing or whose type is unknown). If a title is already rated under the other kind for the same IMDb ID (for example, classified as a film on one site and TV on another), it is not rated a second time.
+4. Each write is verified by re-reading the target. A title marked watched-but-unrated on the target is still filled with a rating.
+5. Running again is idempotent: verified/now-rated titles are never planned again.
 
 If a site has duplicate entries for the same IMDb ID with different scores, that site counts as rated there but is withheld as a source; those conflicts are reported. If target lookup finds more than one exact match, the action is unresolved and not written. No fuzzy title matching is used for writes.
 
@@ -127,8 +131,10 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 
 ### Scope
 
-- **Included:** films, shorts, documentaries, TV movies and film-like Kinopoisk `Video` entries that have an exact IMDb ID.
-- **Excluded:** TV series, mini-series, shows and episodes. Criticker rows with `/tv/` URLs and Kinopoisk series types are skipped; IMDb uses its title-type metadata. Unknown types are reported as unresolved and never used as sources.
+- **Included films:** films, shorts, documentaries, TV movies and film-like Kinopoisk `Video` entries that have an exact IMDb ID.
+- **Included TV:** TV series, mini-series and TV specials on Kinopoisk (`TvSeries`, `TvShow`, `MiniSeries`), Criticker (`/tv/` rows) and IMDb series-like title types, matched by exact IMDb ID. TV rows without an IMDb ID are reported as unresolved.
+- **Targets:** Letterboxd is film-only. TV additions are planned only for Kinopoisk, Criticker and IMDb.
+- **Excluded:** unknown title types, and IMDb episodes and podcasts (reported as unresolved), so episodes are never fanned out as shows.
 - **Ignored:** items without a rating, watch status, watchlists, reviews, diaries, likes and favourites.
 
 ## Safety and privacy
@@ -147,14 +153,14 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 - Writes and some reads use undocumented internal endpoints (IMDb GraphQL `rateTitle`, Letterboxd rating form, Kinopoisk `MovieSetVote`, Criticker `submitRating.php`). A site change can break an adapter; adapters fail closed with an error instead of guessing.
 - Automated rating on Kinopoisk may violate its terms of use. The tool is personal, paced, additive, and only runs when you call `sync`, but you use it at your own risk.
 - There is no overwrite/undo feature by design. To remove a rating added by the tool, remove it on that site directly; re-running will not re-add it unless the rating disappears.
-- TV is excluded because Letterboxd carries films only and the four libraries would not be comparable.
+- TV sync covers Kinopoisk, Criticker and IMDb only; Letterboxd has no TV library. TV titles are matched by exact IMDb ID, and Criticker TV rows are verified on their `/tv/` page before writing.
 - Users with very large IMDb libraries (multiple pages) should verify the first `check` report; pagination is implemented defensively and fails closed if pages repeat or counts mismatch.
 
 ## Unresolved and conflicts
 
-- **Unresolved / not found** — every entry is listed, including source rows with no exact ID mapping (for example, a Criticker row with a blank `IMDB ID`, a Letterboxd film page without an IMDb link, a film without a Wikidata Kinopoisk mapping, an ambiguous Wikidata IMDb ID, or an ambiguous Kinopoisk candidate failing its title/year check) and target lookups with no exact match. Nothing is written for those entries; fix manually or ignore.
+- **Unresolved / not found** — every entry is listed, including source rows with no exact ID mapping (for example, a Criticker row with a blank `IMDB ID`, a Letterboxd film page without an IMDb link, a film or TV row without a Wikidata Kinopoisk mapping, an ambiguous Wikidata IMDb ID, or an ambiguous Kinopoisk candidate failing its title/year check) and target lookups with no exact match. Nothing is written for those entries; fix manually or ignore.
 - **Conflicts** — duplicate entries for one IMDb ID on one site with different scores. The site counts as already rated and is withheld as a source; existing entries are never modified.
-- **Different ratings already present** — the film is rated on every site (or matched natively), so nothing is written; values are shown with `--verbose`.
+- **Different ratings already present** — the title is rated on every supported site (or matched natively), so nothing is written; values are shown with `--verbose`.
 
 ## Troubleshooting
 

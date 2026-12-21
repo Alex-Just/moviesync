@@ -418,3 +418,189 @@ test("priority option and site ordering are respected", async () => {
     );
   }
 });
+
+function tvRow(
+  site: Site,
+  imdbId: string,
+  k: number,
+  extra: Partial<RatedRow> = {},
+): RatedRow {
+  const rawValue = site === "criticker" ? k * 10 : k;
+  return {
+    site,
+    nativeKey: `${site}:tv:${imdbId}`,
+    rawValue,
+    normalized: k,
+    imdbId,
+    kind: "tv",
+    title: `Show ${imdbId}`,
+    originalTitle: `Original Show ${imdbId}`,
+    year: 2020,
+    ...extra,
+  };
+}
+
+test("plans TV only across Kinopoisk, Criticker and IMDb, never Letterboxd", async () => {
+  const s = snapshots({
+    criticker: snap("criticker", [
+      tvRow("criticker", "ttShow", 9, { nativeKey: "/tv/show/" }),
+    ]),
+  });
+  const calls: { target: Site; film: FilmQuery }[] = [];
+  const plan = await planAdditions({
+    snapshots: s,
+    resolveTarget: async (target, film) => {
+      calls.push({ target, film });
+      return refFor(target, film);
+    },
+  });
+  assert.deepEqual(
+    calls.map((call) => call.target),
+    ["kinopoisk", "imdb"],
+  );
+  assert.ok(calls.every((call) => call.film.kind === "tv"));
+  assert.equal(calls[0]?.film.title, "Show ttShow");
+  assert.deepEqual(
+    plan.actions.map((a) => a.target),
+    ["kinopoisk", "imdb"],
+  );
+  assert.deepEqual(
+    plan.actions.map((a) => a.source),
+    ["criticker", "criticker"],
+  );
+  assert.deepEqual(
+    plan.actions.map((a) => a.kind),
+    ["tv", "tv"],
+  );
+  assert.deepEqual(
+    plan.actions.map((a) => a.normalized),
+    [9, 9],
+  );
+  assert.equal(
+    plan.actions.some((a) => a.target === "letterboxd"),
+    false,
+  );
+  assert.equal(plan.filmsConsidered, 0);
+  assert.equal(plan.tvConsidered, 1);
+  assert.equal(plan.complete, 0);
+  assert.equal(plan.tvComplete, 0);
+  assert.deepEqual(plan.perTargetPlanned, {
+    letterboxd: 0,
+    kinopoisk: 1,
+    criticker: 0,
+    imdb: 1,
+  });
+});
+
+test("TV completeness and differing ratings are tracked separately from films", async () => {
+  const s = snapshots({
+    kinopoisk: snap("kinopoisk", [tvRow("kinopoisk", "ttShow", 10)]),
+    criticker: snap("criticker", [tvRow("criticker", "ttShow", 8)]),
+    imdb: snap("imdb", [tvRow("imdb", "ttShow", 10)]),
+  });
+  let called = 0;
+  const plan = await planAdditions({
+    snapshots: s,
+    resolveTarget: async () => {
+      called += 1;
+      throw new Error("must not resolve");
+    },
+  });
+  assert.equal(called, 0);
+  assert.equal(plan.actions.length, 0);
+  assert.equal(plan.filmsConsidered, 0);
+  assert.equal(plan.tvConsidered, 1);
+  assert.equal(plan.complete, 0);
+  assert.equal(plan.tvComplete, 1);
+  assert.equal(plan.differingComplete.length, 0);
+  assert.equal(plan.differingTvComplete.length, 1);
+  assert.deepEqual(plan.differingTvComplete[0]?.ratings, {
+    kinopoisk: 10,
+    criticker: 8,
+    imdb: 10,
+  });
+});
+
+test("TV target with a native rating row is counted as already rated", async () => {
+  const s = snapshots({
+    criticker: snap("criticker", [
+      tvRow("criticker", "ttShow", 8, { nativeKey: "/tv/show/" }),
+    ]),
+    imdb: snap("imdb", [tvRow("imdb", "ttShow", 8)]),
+    kinopoisk: snap("kinopoisk", [
+      {
+        site: "kinopoisk",
+        nativeKey: "kp:tv-show",
+        rawValue: 8,
+        normalized: 8,
+        kind: "tv",
+        title: "Show ttShow",
+      },
+    ]),
+  });
+  const calls: Site[] = [];
+  const plan = await planAdditions({
+    snapshots: s,
+    resolveTarget: async (target, film) => {
+      calls.push(target);
+      return {
+        ok: true,
+        ref: { site: target, imdbId: film.imdbId, nativeKey: "kp:tv-show" },
+      };
+    },
+  });
+  assert.deepEqual(calls, ["kinopoisk"]);
+  assert.equal(plan.actions.length, 0);
+  assert.equal(plan.alreadyRatedNative, 1);
+  assert.equal(plan.tvComplete, 1);
+});
+
+test("mixed film and TV classifications never add the same target and IMDb ID twice", async () => {
+  const s = snapshots({
+    kinopoisk: snap("kinopoisk", [row("kinopoisk", "ttShow", 8)]),
+    criticker: snap("criticker", [tvRow("criticker", "ttShow", 9)]),
+  });
+  const plan = await planAdditions({
+    snapshots: s,
+    resolveTarget: async (target, film) => {
+      if (target === "letterboxd")
+        return {
+          ok: false,
+          reason: "no Letterboxd film matched exact IMDb ID",
+        };
+      return refFor(target, film);
+    },
+  });
+  const imdbActions = plan.actions.filter((a) => a.target === "imdb");
+  assert.equal(imdbActions.length, 1);
+  assert.equal(imdbActions[0]?.normalized, 8);
+  assert.equal(imdbActions[0]?.kind, undefined);
+  assert.equal(plan.unresolved.length, 1);
+});
+
+test("targetHasExpectedRating and isTargetRated recognize TV rows by native key and IMDb ID", () => {
+  const snapWithTv = snap("criticker", [
+    tvRow("criticker", "ttShow", 9, { nativeKey: "/tv/show/" }),
+  ]);
+  const nativeRef: TargetRef = {
+    site: "criticker",
+    imdbId: "ttShow",
+    nativeKey: "/tv/show/",
+  };
+  assert.equal(isTargetRated(snapWithTv, nativeRef, "ttShow"), true);
+  assert.deepEqual(targetHasExpectedRating(snapWithTv, nativeRef, 9), {
+    rated: true,
+    matches: true,
+  });
+  const imdbRef: TargetRef = {
+    site: "criticker",
+    imdbId: "ttShow",
+    nativeKey: "/tv/show-other/",
+  };
+  assert.equal(isTargetRated(snapWithTv, imdbRef, "ttShow"), true);
+  assert.deepEqual(targetHasExpectedRating(snapWithTv, imdbRef, 9), {
+    rated: true,
+    matches: true,
+  });
+  assert.equal(targetHasExpectedRating(snapWithTv, imdbRef, 8).matches, false);
+});

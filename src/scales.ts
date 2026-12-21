@@ -12,6 +12,13 @@ export const SOURCE_PRIORITY: readonly Site[] = [
   "criticker",
   "imdb",
 ];
+// Letterboxd carries films only, so TV is planned across the other three sites.
+export const TV_SITES: readonly Site[] = ["kinopoisk", "criticker", "imdb"];
+export const TV_SOURCE_PRIORITY: readonly Site[] = [
+  "kinopoisk",
+  "criticker",
+  "imdb",
+];
 export const SITE_LABELS: Record<Site, string> = {
   letterboxd: "Letterboxd",
   kinopoisk: "Kinopoisk",

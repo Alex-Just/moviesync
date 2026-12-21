@@ -23,6 +23,14 @@ function normalizeImdbId(value: string): string | undefined {
   return /^tt\d+$/.test(trimmed) ? trimmed : undefined;
 }
 
+export function critickerKindFromNativeKey(
+  nativeKey: string,
+): "film" | "tv" | "unknown" {
+  if (nativeKey.startsWith("/tv/")) return "tv";
+  if (nativeKey.startsWith("/film/")) return "film";
+  return "unknown";
+}
+
 export function parseCritickerCsv(text: string): SiteSnapshot {
   const table = parseCsv(text);
   if (table.length === 0) throw new Error("Criticker CSV is empty");
@@ -63,11 +71,7 @@ export function parseCritickerCsv(text: string): SiteSnapshot {
         ? yearNum
         : undefined;
     const imdbId = normalizeImdbId(record[col("IMDB ID")] ?? "");
-    const kind = nativeKey.startsWith("/tv/")
-      ? "tv"
-      : nativeKey.startsWith("/film/")
-        ? "film"
-        : "unknown";
+    const kind = critickerKindFromNativeKey(nativeKey);
 
     rows.push({
       site: "criticker",
@@ -80,7 +84,7 @@ export function parseCritickerCsv(text: string): SiteSnapshot {
       year,
     });
 
-    if (kind === "film" && !imdbId) {
+    if ((kind === "film" || kind === "tv") && !imdbId) {
       unresolved.push({
         site: "criticker",
         title,
@@ -124,7 +128,7 @@ export function parseCritickerSearchHtml(html: string): CritickerSearchRow[] {
     const block = html.slice(starts[i]!, starts[i + 1] ?? html.length);
     const titleId = block.match(/data-titleid=["'](\d+)["']/i)?.[1];
     const href = block.match(
-      /href=["']((?:https?:\/\/(?:www\.)?criticker\.com)?\/film\/[^"'#?]+)["']/i,
+      /href=["']((?:https?:\/\/(?:www\.)?criticker\.com)?\/(?:film|tv)\/[^"'#?]+)["']/i,
     )?.[1];
     if (!titleId || !href) continue;
     const url = href.startsWith("/")

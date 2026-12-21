@@ -2,6 +2,8 @@ import {
   SITES,
   SITE_LABELS,
   SOURCE_PRIORITY,
+  TV_SITES,
+  TV_SOURCE_PRIORITY,
   writeValue,
   type Site,
 } from "./scales.ts";
@@ -22,6 +24,8 @@ type SiteState =
   | { kind: "conflict"; values: number[] }
   | { kind: "missing" };
 
+type PlanKind = "film" | "tv";
+
 function sortedUnique(values: number[]): number[] {
   return [...new Set(values)].sort((a, b) => a - b);
 }
@@ -39,7 +43,9 @@ export function isTargetRated(
   imdbId: string,
 ): boolean {
   return (
-    snapshot.nativeKeys.has(ref.nativeKey) || snapshot.filmsByImdb.has(imdbId)
+    snapshot.nativeKeys.has(ref.nativeKey) ||
+    snapshot.filmsByImdb.has(imdbId) ||
+    snapshot.tvByImdb.has(imdbId)
   );
 }
 
@@ -59,8 +65,11 @@ export function targetHasExpectedRating(
       detail: `existing native rating is ${native.normalized}, expected ${expected}`,
     };
   }
-  const rows = snapshot.filmsByImdb.get(ref.imdbId);
-  if (rows && rows.length > 0) {
+  const rows = [
+    ...(snapshot.filmsByImdb.get(ref.imdbId) ?? []),
+    ...(snapshot.tvByImdb.get(ref.imdbId) ?? []),
+  ];
+  if (rows.length > 0) {
     const values = sortedUnique(rows.map((row) => row.normalized));
     if (values.length === 1 && values[0] === expected)
       return { rated: true, matches: true };
@@ -91,134 +100,182 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
     throw new RangeError(`limit must be a non-negative integer, got ${limit}`);
   }
 
-  const imdbIds = new Set<string>();
-  for (const site of SITES) {
-    for (const imdbId of snapshots[site].filmsByImdb.keys())
-      imdbIds.add(imdbId);
-  }
-
   const candidates: AddAction[] = [];
+  const plannedTargets = new Set<string>();
   const conflicts: UnresolvedItem[] = [];
   const unresolved: UnresolvedItem[] = [];
-  const differingComplete: DifferingFilm[] = [];
-  let complete = 0;
   let alreadyRatedNative = 0;
 
-  for (const imdbId of [...imdbIds].sort()) {
-    const states = {} as Record<Site, SiteState>;
-    const rowsBySite = {} as Record<Site, RatedRow[]>;
-    for (const site of SITES) {
-      const rows = snapshots[site].filmsByImdb.get(imdbId) ?? [];
-      rowsBySite[site] = rows;
-      states[site] = siteState(rows);
+  async function planGroup(
+    kind: PlanKind,
+    sites: readonly Site[],
+    groupPriority: readonly Site[],
+    mapFor: (snapshot: SiteSnapshot) => Map<string, RatedRow[]>,
+  ): Promise<{
+    considered: number;
+    complete: number;
+    differing: DifferingFilm[];
+  }> {
+    const imdbIds = new Set<string>();
+    for (const site of sites) {
+      for (const imdbId of mapFor(snapshots[site]).keys()) imdbIds.add(imdbId);
     }
+    const differing: DifferingFilm[] = [];
+    let complete = 0;
 
-    const metaSite =
-      priority.find((site) => rowsBySite[site].length > 0) ??
-      SITES.find((site) => rowsBySite[site].length > 0)!;
-    const metaRows = rowsBySite[metaSite];
-    const metaRow = metaRows[0]!;
-    const title = metaRow.title;
-    const year = metaRows.find((row) => row.year !== undefined)?.year;
-    const originalTitle = metaRows.find(
-      (row) => row.originalTitle,
-    )?.originalTitle;
-    const film: FilmQuery = { imdbId, title, originalTitle, year };
-
-    for (const site of SITES) {
-      const state = states[site];
-      if (state.kind === "conflict") {
-        conflicts.push({
-          site,
-          target: site,
-          imdbId,
-          title,
-          year,
-          reason: `conflicting duplicate ratings on ${SITE_LABELS[site]}: ${state.values.join(", ")}`,
-        });
-      }
-    }
-
-    const nativelyRated: Record<Site, boolean> = {
-      letterboxd: false,
-      kinopoisk: false,
-      criticker: false,
-      imdb: false,
-    };
-
-    for (const target of SITES) {
-      if (states[target].kind !== "missing") continue;
-
-      const source = priority.find((site) => states[site].kind === "rated") as
-        | (Site & keyof typeof states)
-        | undefined;
-      if (!source) {
-        unresolved.push({
-          site: target,
-          target,
-          imdbId,
-          title,
-          year,
-          reason: "no non-conflicting source rating",
-        });
-        continue;
-      }
-      const sourceState = states[source];
-      if (sourceState.kind !== "rated") continue;
-
-      const resolved = await resolveTarget(target, film);
-      if (!resolved.ok) {
-        unresolved.push({
-          site: target,
-          target,
-          imdbId,
-          title,
-          year,
-          reason: resolved.reason,
-        });
-        continue;
-      }
-      if (isTargetRated(snapshots[target], resolved.ref, imdbId)) {
-        alreadyRatedNative += 1;
-        nativelyRated[target] = true;
-        continue;
+    for (const imdbId of [...imdbIds].sort()) {
+      const states = new Map<Site, SiteState>();
+      const rowsBySite = new Map<Site, RatedRow[]>();
+      for (const site of sites) {
+        const rows = mapFor(snapshots[site]).get(imdbId) ?? [];
+        rowsBySite.set(site, rows);
+        states.set(site, siteState(rows));
       }
 
-      candidates.push({
-        imdbId,
-        title,
-        year,
-        target,
-        source,
-        normalized: sourceState.k,
-        targetValue: writeValue(target, sourceState.k),
-        targetRef: resolved.ref,
-      });
-    }
+      const metaSite =
+        groupPriority.find((site) => (rowsBySite.get(site)?.length ?? 0) > 0) ??
+        sites.find((site) => (rowsBySite.get(site)?.length ?? 0) > 0);
+      const metaRow = metaSite ? rowsBySite.get(metaSite)?.[0] : undefined;
+      if (!metaSite || !metaRow) continue;
+      const metaRows = rowsBySite.get(metaSite) ?? [];
+      const title = metaRow.title;
+      const year = metaRows.find((row) => row.year !== undefined)?.year;
+      const originalTitle = metaRows.find(
+        (row) => row.originalTitle,
+      )?.originalTitle;
+      const query: FilmQuery = { imdbId, title, originalTitle, year };
+      if (kind === "tv") query.kind = "tv";
 
-    const allRated = SITES.every(
-      (site) => states[site].kind !== "missing" || nativelyRated[site],
-    );
-    if (allRated) {
-      complete += 1;
-      const ratings: Partial<Record<Site, number | "conflict">> = {};
-      const known: number[] = [];
-      let hasConflict = false;
-      for (const site of SITES) {
-        const state = states[site];
-        if (state.kind === "rated") {
-          ratings[site] = state.k;
-          known.push(state.k);
-        } else if (state.kind === "conflict") {
-          ratings[site] = "conflict";
-          hasConflict = true;
+      for (const site of sites) {
+        const state = states.get(site);
+        if (state?.kind === "conflict") {
+          conflicts.push({
+            site,
+            target: site,
+            imdbId,
+            title,
+            year,
+            reason: `conflicting duplicate ratings on ${SITE_LABELS[site]}: ${state.values.join(", ")}`,
+          });
         }
       }
-      if (hasConflict || new Set(known).size > 1) {
-        differingComplete.push({ imdbId, title, year, ratings });
+
+      const nativelyRated = new Set<Site>();
+      for (const target of sites) {
+        if (states.get(target)?.kind !== "missing") continue;
+
+        // A target that already has this exact IMDb ID under the other kind
+        // (for example IMDb files a title as TV while Kinopoisk files it as a
+        // film) is already rated; never add a duplicate row.
+        const otherKindRows =
+          kind === "tv"
+            ? snapshots[target].filmsByImdb.get(imdbId)
+            : snapshots[target].tvByImdb.get(imdbId);
+        if ((otherKindRows?.length ?? 0) > 0) {
+          alreadyRatedNative += 1;
+          nativelyRated.add(target);
+          continue;
+        }
+
+        const source = groupPriority.find(
+          (site) => states.get(site)?.kind === "rated",
+        );
+        if (!source) {
+          unresolved.push({
+            site: target,
+            target,
+            imdbId,
+            title,
+            year,
+            reason: "no non-conflicting source rating",
+          });
+          continue;
+        }
+        const sourceState = states.get(source);
+        if (sourceState?.kind !== "rated") continue;
+
+        // A title misclassified as film on one site and TV on another must
+        // never produce two additions for the same target and IMDb ID.
+        const targetKey = `${target}:${imdbId}`;
+        if (plannedTargets.has(targetKey)) continue;
+
+        const resolved = await resolveTarget(target, query);
+        if (!resolved.ok) {
+          unresolved.push({
+            site: target,
+            target,
+            imdbId,
+            title,
+            year,
+            reason: resolved.reason,
+          });
+          continue;
+        }
+        if (isTargetRated(snapshots[target], resolved.ref, imdbId)) {
+          alreadyRatedNative += 1;
+          nativelyRated.add(target);
+          continue;
+        }
+
+        const action: AddAction = {
+          imdbId,
+          title,
+          year,
+          target,
+          source,
+          normalized: sourceState.k,
+          targetValue: writeValue(target, sourceState.k),
+          targetRef: resolved.ref,
+        };
+        if (kind === "tv") action.kind = "tv";
+        plannedTargets.add(targetKey);
+        candidates.push(action);
+      }
+
+      const allRated = sites.every(
+        (site) =>
+          states.get(site)?.kind !== "missing" || nativelyRated.has(site),
+      );
+      if (allRated) {
+        complete += 1;
+        const ratings: Partial<Record<Site, number | "conflict">> = {};
+        const known: number[] = [];
+        let hasConflict = false;
+        for (const site of sites) {
+          const state = states.get(site);
+          if (state?.kind === "rated") {
+            ratings[site] = state.k;
+            known.push(state.k);
+          } else if (state?.kind === "conflict") {
+            ratings[site] = "conflict";
+            hasConflict = true;
+          }
+        }
+        if (hasConflict || new Set(known).size > 1) {
+          differing.push({ imdbId, title, year, ratings });
+        }
       }
     }
+
+    return { considered: imdbIds.size, complete, differing };
   }
+
+  const filmPriority = priority;
+  const filteredTvPriority = priority.filter((site) => TV_SITES.includes(site));
+  const tvPriority =
+    filteredTvPriority.length > 0 ? filteredTvPriority : TV_SOURCE_PRIORITY;
+  const filmGroup = await planGroup(
+    "film",
+    SITES,
+    filmPriority,
+    (snapshot) => snapshot.filmsByImdb,
+  );
+  const tvGroup = await planGroup(
+    "tv",
+    TV_SITES,
+    tvPriority,
+    (snapshot) => snapshot.tvByImdb,
+  );
 
   const siteIndex = (site: Site) => SITES.indexOf(site);
   candidates.sort((a, b) => {
@@ -251,9 +308,12 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
   return {
     actions,
     allPlannedCount: candidates.length,
-    filmsConsidered: imdbIds.size,
-    complete,
-    differingComplete,
+    filmsConsidered: filmGroup.considered,
+    tvConsidered: tvGroup.considered,
+    complete: filmGroup.complete,
+    tvComplete: tvGroup.complete,
+    differingComplete: filmGroup.differing,
+    differingTvComplete: tvGroup.differing,
     alreadyRatedNative,
     perTargetPlanned,
     perSourcePlanned,

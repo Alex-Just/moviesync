@@ -4,6 +4,8 @@ import {
   SITE_LABELS,
   SITES,
   SOURCE_PRIORITY,
+  TV_SITES,
+  TV_SOURCE_PRIORITY,
   assertNormalized,
   normalizeCritickerScore,
   normalizeLetterboxdStars,
@@ -65,4 +67,7 @@ test("site ordering and priority are fixed as designed", () => {
     "imdb",
   ]);
   assert.equal(SITE_LABELS.kinopoisk, "Kinopoisk");
+  assert.deepEqual(TV_SITES, ["kinopoisk", "criticker", "imdb"]);
+  assert.deepEqual(TV_SOURCE_PRIORITY, ["kinopoisk", "criticker", "imdb"]);
+  assert.equal(TV_SITES.includes("letterboxd"), false);
 });
