@@ -288,3 +288,62 @@ test("Letterboxd write rejects a response that confirms a different stored ratin
   );
   store.close();
 });
+
+function fakeIdentitySession(
+  results: { loggedIn: boolean; username: string | null }[],
+): { session: ChromeSession; pageForCalls: number } {
+  let index = 0;
+  const state = { pageForCalls: 0 };
+  const page = {
+    title: async () => "Letterboxd",
+    url: () => "https://letterboxd.com/",
+    waitForTimeout: async () => {},
+    evaluateFixed: async () => {
+      const result = results[Math.min(index, results.length - 1)];
+      index += 1;
+      return result;
+    },
+  };
+  return {
+    session: {
+      pageFor: async () => {
+        state.pageForCalls += 1;
+        return page;
+      },
+    } as unknown as ChromeSession,
+    get pageForCalls() {
+      return state.pageForCalls;
+    },
+  };
+}
+
+test("Letterboxd identity retries while the home page hydrates the logged-in session", async () => {
+  const fake = fakeIdentitySession([
+    { loggedIn: false, username: null },
+    { loggedIn: true, username: "sample_user" },
+  ]);
+  const result = await createLetterboxdAdapter().checkIdentity(
+    fake.session,
+    CONFIG,
+  );
+  assert.deepEqual(result, { ok: true, observed: "sample_user" });
+  assert.equal(fake.pageForCalls, 2);
+});
+
+test("Letterboxd identity fails closed after bounded retries and returns immediately for a wrong account", async () => {
+  const loggedOut = fakeIdentitySession([{ loggedIn: false, username: null }]);
+  assert.deepEqual(
+    await createLetterboxdAdapter().checkIdentity(loggedOut.session, CONFIG),
+    { ok: false, reason: "not_logged_in" },
+  );
+  assert.equal(loggedOut.pageForCalls, 3);
+
+  const wrong = fakeIdentitySession([
+    { loggedIn: true, username: "someone_else" },
+  ]);
+  assert.deepEqual(
+    await createLetterboxdAdapter().checkIdentity(wrong.session, CONFIG),
+    { ok: false, reason: "wrong_account", observed: "someone_else" },
+  );
+  assert.equal(wrong.pageForCalls, 1);
+});

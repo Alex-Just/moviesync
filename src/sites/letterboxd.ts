@@ -116,35 +116,51 @@ export function createLetterboxdAdapter(): SiteAdapter {
       session: ChromeSession,
       config: Config,
     ): Promise<IdentityResult> {
-      const page = await session.pageFor(
-        "letterboxd",
-        "https://letterboxd.com/",
-      );
-      const cleared = await waitForChallengeToClear(page, 6000);
-      const title = await page.title().catch(() => "");
-      if (
-        !cleared ||
-        isChallengeTitle(title) ||
-        /captcha|challenge/i.test(page.url())
-      ) {
-        return { ok: false, reason: "challenge", detail: title || page.url() };
+      // After an idle period the Letterboxd home page can briefly render before
+      // its `person` global reflects the restored session. A few bounded
+      // re-navigations distinguish that from a real logout (still fail-closed).
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        const page = await session.pageFor(
+          "letterboxd",
+          "https://letterboxd.com/",
+        );
+        const cleared = await waitForChallengeToClear(page, 6000);
+        const title = await page.title().catch(() => "");
+        const currentUrl = page.url();
+        if (
+          !cleared ||
+          isChallengeTitle(title) ||
+          /captcha|challenge/i.test(currentUrl)
+        ) {
+          return {
+            ok: false,
+            reason: "challenge",
+            detail: title || currentUrl,
+          };
+        }
+        const info = (await evaluateFixed(page, "letterboxdIdentity")) as {
+          loggedIn?: unknown;
+          username?: unknown;
+        } | null;
+        if (
+          info?.loggedIn !== true ||
+          typeof info.username !== "string" ||
+          info.username === ""
+        ) {
+          continue;
+        }
+        const username = info.username;
+        if (
+          username.toLowerCase() !== config.letterboxdUsername.toLowerCase()
+        ) {
+          return { ok: false, reason: "wrong_account", observed: username };
+        }
+        return { ok: true, observed: username };
       }
-      const info = (await evaluateFixed(page, "letterboxdIdentity")) as {
-        loggedIn?: unknown;
-        username?: unknown;
-      } | null;
-      if (
-        info?.loggedIn !== true ||
-        typeof info.username !== "string" ||
-        info.username === ""
-      ) {
-        return { ok: false, reason: "not_logged_in" };
-      }
-      const username = info.username;
-      if (username.toLowerCase() !== config.letterboxdUsername.toLowerCase()) {
-        return { ok: false, reason: "wrong_account", observed: username };
-      }
-      return { ok: true, observed: username };
+      return { ok: false, reason: "not_logged_in" };
     },
 
     async read(
