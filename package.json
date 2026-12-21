@@ -1,7 +1,7 @@
 {
   "name": "moviesync",
-  "version": "0.1.0",
-  "description": "Keep film ratings in sync across Criticker, IMDb, Kinopoisk and Letterboxd by filling missing ratings only.",
+  "version": "0.2.0",
+  "description": "Keep film and TV ratings in sync across Criticker, IMDb, Kinopoisk and Letterboxd by filling missing ratings only.",
   "license": "MIT",
   "author": "Alex-Just",
   "repository": {

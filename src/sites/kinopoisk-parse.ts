@@ -20,6 +20,8 @@ export interface KpMovieReactionItem {
     id: number | string;
     title?: { original?: string; localized?: string; russian?: string };
     productionYear?: number;
+    /** GraphQL alias used by series (`fallbackYear: productionYear`). */
+    fallbackYear?: number;
   };
   reactions: KpReaction[];
 }
@@ -182,7 +184,7 @@ export function validateKinopoiskCandidate(
   return { ok: true };
 }
 
-function kindOf(typename: string | undefined): FilmKind {
+export function kinopoiskKind(typename: string | undefined): FilmKind {
   if (typename === "Film" || typename === "Video") return "film";
   if (
     typename === "TvSeries" ||
@@ -191,6 +193,14 @@ function kindOf(typename: string | undefined): FilmKind {
   )
     return "tv";
   return "unknown";
+}
+
+function titleYear(movie: {
+  productionYear?: number;
+  fallbackYear?: number;
+}): number | undefined {
+  const year = movie.productionYear ?? movie.fallbackYear;
+  return typeof year === "number" && Number.isInteger(year) ? year : undefined;
 }
 
 export function kinopoiskRows(
@@ -244,12 +254,8 @@ export function kinopoiskRows(
       titleObj.russian ||
       `Kinopoisk ${nativeKey}`;
     const originalTitle = titleObj.original;
-    const year =
-      typeof movie.productionYear === "number" &&
-      Number.isInteger(movie.productionYear)
-        ? movie.productionYear
-        : undefined;
-    const kind = kindOf(movie.__typename);
+    const year = titleYear(movie);
+    const kind = kinopoiskKind(movie.__typename);
     const link = links.get(nativeKey);
     const row: RatedRow = {
       site: "kinopoisk",
@@ -274,7 +280,7 @@ export function kinopoiskRows(
         imdbId: row.imdbId,
         reason: `unknown Kinopoisk title type${movie.__typename ? `: ${movie.__typename}` : ""}`,
       });
-    } else if (kind === "film" && !row.imdbId) {
+    } else if ((kind === "film" || kind === "tv") && !row.imdbId) {
       unresolved.push({
         site: "kinopoisk",
         title,

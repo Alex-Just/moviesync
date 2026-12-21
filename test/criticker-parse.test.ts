@@ -41,6 +41,13 @@ test("parseCritickerSearchHtml extracts title ids, URLs, native keys, titles and
       title: "Gravity",
       year: 2006,
     },
+    {
+      titleId: "110460",
+      url: "https://www.criticker.com/tv/Lilyhammer/",
+      nativeKey: "/tv/lilyhammer/",
+      title: "Lilyhammer",
+      year: 2012,
+    },
   ]);
 });
 

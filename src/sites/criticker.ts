@@ -18,6 +18,7 @@ import type {
 } from "../types.ts";
 import { classifyNonJsonWrite, classifyWriteHttp } from "./write-errors.ts";
 import {
+  critickerKindFromNativeKey,
   extractCritickerExportUsername,
   extractCritickerImdbId,
   extractCritickerOwnUsername,
@@ -180,10 +181,16 @@ export function createCritickerAdapter(): SiteAdapter {
       store: StateStore,
       _config: Config,
     ): Promise<ResolveTargetResult> {
+      const isTv = film.kind === "tv";
+      const noun = isTv ? "TV show" : "film";
+      const pluralNoun = isTv ? "TV shows" : "films";
       const cached = store.findLinksByImdb("criticker", film.imdbId);
       const distinct = new Map(cached.map((link) => [link.siteKey, link]));
       if (distinct.size > 1)
-        return { ok: false, reason: "multiple Criticker films matched" };
+        return {
+          ok: false,
+          reason: `multiple Criticker ${pluralNoun} matched`,
+        };
       if (cached.length === 1) {
         const link = cached[0]!;
         const titleId = link.siteRef?.titleId;
@@ -268,9 +275,15 @@ export function createCritickerAdapter(): SiteAdapter {
           verified.push({ row: candidate.row, titleId });
       }
       if (verified.length > 1)
-        return { ok: false, reason: "multiple Criticker films matched" };
+        return {
+          ok: false,
+          reason: `multiple Criticker ${pluralNoun} matched`,
+        };
       if (verified.length === 0)
-        return { ok: false, reason: "no Criticker film matched exact IMDb ID" };
+        return {
+          ok: false,
+          reason: `no Criticker ${noun} matched exact IMDb ID`,
+        };
 
       const match = verified[0]!;
       store.putLink({
@@ -279,7 +292,10 @@ export function createCritickerAdapter(): SiteAdapter {
         imdbId: film.imdbId,
         title: match.row.title,
         year: match.row.year,
-        kind: "film",
+        kind:
+          critickerKindFromNativeKey(match.row.nativeKey) === "tv"
+            ? "tv"
+            : "film",
         siteRef: { titleId: match.titleId, url: match.row.url },
       });
       return {

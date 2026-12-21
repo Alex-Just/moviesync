@@ -35,7 +35,9 @@ export interface SiteSnapshot {
   ratedRows: RatedRow[];
   nativeKeys: Set<string>;
   filmsByImdb: Map<string, RatedRow[]>;
+  tvByImdb: Map<string, RatedRow[]>;
   ignoredUnrated: number;
+  /** Number of TV rows in ratedRows; kept for reporting and snapshot stats. */
   excludedTv: number;
   unresolved: UnresolvedItem[];
 }
@@ -45,6 +47,8 @@ export interface FilmQuery {
   title: string;
   originalTitle?: string;
   year?: number;
+  /** Defaults to "film"; "tv" is set when planning a TV show. */
+  kind?: "film" | "tv";
 }
 
 export interface TargetRef {
@@ -70,6 +74,8 @@ export interface AddAction {
   normalized: number;
   targetValue: number;
   targetRef: TargetRef;
+  /** Present only for TV additions; omitted for films to keep film plans unchanged. */
+  kind?: "film" | "tv";
 }
 
 export interface DifferingFilm {
@@ -83,8 +89,11 @@ export interface PlanResult {
   actions: AddAction[];
   allPlannedCount: number;
   filmsConsidered: number;
+  tvConsidered: number;
   complete: number;
+  tvComplete: number;
   differingComplete: DifferingFilm[];
+  differingTvComplete: DifferingFilm[];
   alreadyRatedNative: number;
   perTargetPlanned: Record<Site, number>;
   perSourcePlanned: Record<Site, number>;

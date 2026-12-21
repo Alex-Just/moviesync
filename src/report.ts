@@ -44,14 +44,17 @@ export function formatCheckReport(
     const ratedFilms = snapshot.ratedRows
       .filter((row) => row.kind === "film")
       .length.toLocaleString("en-US");
+    const ratedTv = snapshot.ratedRows.filter(
+      (row) => row.kind === "tv",
+    ).length;
     const extras: string[] = [];
-    if (snapshot.excludedTv > 0)
-      extras.push(`${snapshot.excludedTv} TV excluded`);
     if (snapshot.unresolved.length > 0)
       extras.push(`${snapshot.unresolved.length} unresolved`);
     const suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
+    const tvPart =
+      ratedTv > 0 ? ` + ${ratedTv.toLocaleString("en-US")} TV` : "";
     lines.push(
-      `  ${SITE_LABELS[site].padEnd(11)} ${ratedFilms} rated films${suffix}`,
+      `  ${SITE_LABELS[site].padEnd(11)} ${ratedFilms} rated films${tvPart}${suffix}`,
     );
   }
 
@@ -81,9 +84,19 @@ export function formatCheckReport(
 
   lines.push("");
   lines.push(`Already rated everywhere: ${plural(plan.complete, "film")}`);
+  if (plan.tvConsidered > 0) {
+    lines.push(
+      `TV shows already rated everywhere: ${plural(plan.tvComplete, "TV show")}`,
+    );
+  }
   lines.push(
     `Different ratings already present: ${plural(plan.differingComplete.length, "film")} (left alone, never overwritten)`,
   );
+  if (plan.tvConsidered > 0) {
+    lines.push(
+      `Different TV ratings already present: ${plural(plan.differingTvComplete.length, "TV show")} (left alone, never overwritten)`,
+    );
+  }
   if (plan.alreadyRatedNative > 0) {
     lines.push(`Already rated via native match: ${plan.alreadyRatedNative}`);
   }
@@ -102,8 +115,9 @@ export function formatCheckReport(
       lines.push("Planned additions:");
       for (const action of plan.actions) {
         const year = action.year !== undefined ? ` (${action.year})` : "";
+        const kindTag = action.kind === "tv" ? " [TV]" : "";
         lines.push(
-          `  → ${SITE_LABELS[action.target]}  ${action.title}${year}: write ${action.targetValue} (from ${SITE_LABELS[action.source]}, ${action.normalized}/10)`,
+          `  → ${SITE_LABELS[action.target]}  ${action.title}${year}${kindTag}: write ${action.targetValue} (from ${SITE_LABELS[action.source]}, ${action.normalized}/10)`,
         );
       }
     }
@@ -112,6 +126,12 @@ export function formatCheckReport(
       lines.push("Differing complete films (left alone):");
       for (const film of plan.differingComplete)
         lines.push(differingLine(film));
+    }
+    if (plan.differingTvComplete.length > 0) {
+      lines.push("");
+      lines.push("Differing complete TV (left alone):");
+      for (const show of plan.differingTvComplete)
+        lines.push(differingLine(show));
     }
   }
 

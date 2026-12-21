@@ -186,6 +186,7 @@ test("kinopoiskRows maps rated entries, kinds, links and unresolved rows", () =>
   const items = parseKinopoiskPage(pageJson).items;
   const links = new Map([
     ["258687", { imdbId: "tt0816692", tmdbId: "157336" }],
+    ["723959", { imdbId: "tt0903747", tmdbId: "1396" }],
   ]);
   const out = kinopoiskRows(items, links);
   assert.equal(out.rows.length, 3);
@@ -208,7 +209,9 @@ test("kinopoiskRows maps rated entries, kinds, links and unresolved rows", () =>
   assert.equal(tv.nativeKey, "723959");
   assert.equal(tv.kind, "tv");
   assert.equal(tv.normalized, 8);
-  assert.equal(tv.imdbId, undefined);
+  assert.equal(tv.imdbId, "tt0903747");
+  assert.equal(tv.title, "Breaking Bad");
+  assert.equal(tv.year, 2008);
 
   const snap = makeSnapshot("kinopoisk", out.rows, {
     ignoredUnrated: out.ignoredUnrated,
@@ -216,7 +219,23 @@ test("kinopoiskRows maps rated entries, kinds, links and unresolved rows", () =>
   });
   assert.deepEqual([...snap.nativeKeys], ["258687", "723959", "505851"]);
   assert.deepEqual([...snap.filmsByImdb.keys()], ["tt0816692"]);
+  assert.deepEqual([...snap.tvByImdb.keys()], ["tt0903747"]);
   assert.equal(snap.excludedTv, 1);
+});
+
+test("kinopoiskRows reports a rated TV series without an IMDb mapping as unresolved", () => {
+  const items = parseKinopoiskPage(pageJson).items;
+  const out = kinopoiskRows(
+    items,
+    new Map([["258687", { imdbId: "tt0816692" }]]),
+  );
+  const tvUnresolved = out.unresolved.find(
+    (item) => item.nativeKey === "723959",
+  );
+  assert.ok(tvUnresolved);
+  assert.equal(tvUnresolved.title, "Breaking Bad");
+  assert.equal(tvUnresolved.year, 2008);
+  assert.match(tvUnresolved.reason, /IMDb ID/);
 });
 
 test("kinopoiskRows rejects malformed or conflicting Vote reactions instead of treating them as unrated", () => {

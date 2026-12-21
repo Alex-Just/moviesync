@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canonicalCritickerPath,
+  critickerKindFromNativeKey,
   parseCritickerCsv,
 } from "../src/sites/criticker-parse.ts";
 import { makeSnapshot } from "../src/snapshot.ts";
@@ -27,6 +28,9 @@ test("canonicalCritickerPath returns lowercased path with trailing slash", () =>
     canonicalCritickerPath("https://www.criticker.com/tv/Some-Show"),
     "/tv/some-show/",
   );
+  assert.equal(critickerKindFromNativeKey("/tv/some-show/"), "tv");
+  assert.equal(critickerKindFromNativeKey("/film/gravity/"), "film");
+  assert.equal(critickerKindFromNativeKey("/other/thing/"), "unknown");
   assert.throws(() => canonicalCritickerPath("not a url"));
 });
 
@@ -62,10 +66,27 @@ test("parseCritickerCsv keeps all rated rows, native keys, kinds and unresolved 
     "tt0114746",
   ]);
   assert.equal(snap.filmsByImdb.has("tt0000003"), false);
+  assert.deepEqual([...snap.tvByImdb.keys()], ["tt0000003"]);
+  assert.equal(snap.tvByImdb.get("tt0000003")?.[0]?.normalized, 8);
   assert.equal(snap.unresolved.length, 1);
   assert.equal(snap.unresolved[0]?.title, "No Imdb");
   assert.equal(snap.unresolved[0]?.nativeKey, "/film/no-imdb/");
   assert.match(snap.unresolved[0]?.reason ?? "", /IMDb ID/);
+});
+
+test("parseCritickerCsv reports a TV row without an IMDb ID as unresolved", () => {
+  const snap = parseCritickerCsv(
+    [
+      HEADER,
+      '90,"Breaking Bad - Season 1",2008,"","","","https://www.criticker.com/tv/Breaking-Bad-S1/",""',
+    ].join("\n"),
+  );
+  assert.equal(snap.ratedRows.length, 1);
+  assert.equal(snap.ratedRows[0]?.kind, "tv");
+  assert.equal(snap.unresolved.length, 1);
+  assert.equal(snap.unresolved[0]?.nativeKey, "/tv/breaking-bad-s1/");
+  assert.match(snap.unresolved[0]?.reason ?? "", /IMDb ID/);
+  assert.equal(snap.tvByImdb.size, 0);
 });
 
 test("parseCritickerCsv ignores blank rating rows and counts them as unrated", () => {
@@ -99,7 +120,7 @@ test("parseCritickerCsv fails closed when header or rating is invalid", () => {
   );
 });
 
-test("makeSnapshot indexes native keys and film rows only", () => {
+test("makeSnapshot indexes native keys, film rows and TV rows separately", () => {
   const rows: RatedRow[] = [
     {
       site: "criticker",
@@ -145,6 +166,7 @@ test("makeSnapshot indexes native keys and film rows only", () => {
     "/tv/c/",
   ]);
   assert.deepEqual([...snap.filmsByImdb.keys()], ["tt1"]);
+  assert.deepEqual([...snap.tvByImdb.keys()], ["tt3"]);
   assert.equal(snap.excludedTv, 1);
   assert.equal(snap.ignoredUnrated, 2);
   assert.equal(snap.unresolved.length, 1);

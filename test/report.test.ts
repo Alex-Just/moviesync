@@ -55,13 +55,14 @@ function action(
 }
 
 const snapshots: Record<Site, SiteSnapshot> = {
-  letterboxd: makeSnapshot("letterboxd", [
-    filmRow("letterboxd", "tt1", 9),
-    tvRow("letterboxd", "tv:1"),
-  ]),
+  letterboxd: makeSnapshot("letterboxd", [filmRow("letterboxd", "tt1", 9)]),
   kinopoisk: makeSnapshot(
     "kinopoisk",
-    [filmRow("kinopoisk", "tt1", 9), filmRow("kinopoisk", "tt2", 8)],
+    [
+      filmRow("kinopoisk", "tt1", 9),
+      filmRow("kinopoisk", "tt2", 8),
+      tvRow("kinopoisk", "tv:1"),
+    ],
     {
       unresolved: [
         {
@@ -87,7 +88,9 @@ const plan: PlanResult = {
   actions,
   allPlannedCount: 2,
   filmsConsidered: 4,
+  tvConsidered: 0,
   complete: 31,
+  tvComplete: 0,
   differingComplete: [
     {
       imdbId: "tt3",
@@ -96,6 +99,7 @@ const plan: PlanResult = {
       ratings: { letterboxd: 10, kinopoisk: 8, criticker: 9, imdb: 7 },
     },
   ],
+  differingTvComplete: [],
   alreadyRatedNative: 0,
   perTargetPlanned: { letterboxd: 0, kinopoisk: 1, criticker: 1, imdb: 0 },
   perSourcePlanned: { letterboxd: 2, kinopoisk: 0, criticker: 0, imdb: 0 },
@@ -116,8 +120,8 @@ const now = new Date("2026-12-20T22:15:00Z");
 test("formatCheckReport shows reads, plan totals, sources, untouched and unresolved", () => {
   const report = formatCheckReport(plan, snapshots, { now });
   assert.match(report, /^Moviesync — 2026-12-20 22:15 UTC/);
-  assert.match(report, /Letterboxd\s+1 rated films? \(1 TV excluded\)/);
-  assert.match(report, /Kinopoisk\s+2 rated films? \(1 unresolved\)/);
+  assert.match(report, /Letterboxd\s+1 rated films?$/m);
+  assert.match(report, /Kinopoisk\s+2 rated films \+ 1 TV \(1 unresolved\)/);
   assert.match(report, /Criticker\s+1 rated films?/);
   assert.match(report, /IMDb\s+0 rated films?/);
   assert.match(report, /Would add 2 ratings:/);
@@ -177,6 +181,56 @@ test("formatCheckReport reports limits, native matches, conflicts and verbose de
   assert.match(
     report,
     /Old Film \(1999\): Letterboxd 10 · Kinopoisk 8 · Criticker 9 · IMDb 7/,
+  );
+});
+
+test("formatCheckReport labels TV plans and differing TV ratings", () => {
+  const tvPlan: PlanResult = {
+    ...plan,
+    actions: [
+      {
+        imdbId: "tt0903747",
+        title: "Breaking Bad",
+        year: 2008,
+        target: "imdb",
+        source: "criticker",
+        normalized: 10,
+        targetValue: 10,
+        targetRef: {
+          site: "imdb",
+          imdbId: "tt0903747",
+          nativeKey: "tt0903747",
+        },
+        kind: "tv",
+      },
+    ],
+    allPlannedCount: 1,
+    tvConsidered: 5,
+    tvComplete: 2,
+    differingTvComplete: [
+      {
+        imdbId: "tt0944947",
+        title: "Game of Thrones",
+        year: 2011,
+        ratings: { kinopoisk: 10, criticker: 9, imdb: 10 },
+      },
+    ],
+  };
+  const report = formatCheckReport(tvPlan, snapshots, { now, verbose: true });
+  assert.match(report, /Already rated everywhere: 31 films/);
+  assert.match(report, /TV shows already rated everywhere: 2 TV shows/);
+  assert.match(
+    report,
+    /Different TV ratings already present: 1 TV show \(left alone, never overwritten\)/,
+  );
+  assert.match(
+    report,
+    /→ IMDb\s+Breaking Bad \(2008\) \[TV\]: write 10 \(from Criticker, 10\/10\)/,
+  );
+  assert.match(report, /Differing complete TV \(left alone\):/);
+  assert.match(
+    report,
+    /Game of Thrones \(2011\): Kinopoisk 10 · Criticker 9 · IMDb 10/,
   );
 });
 

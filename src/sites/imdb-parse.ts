@@ -16,14 +16,9 @@ const FILM_TYPES = new Set([
   "video",
   "musicvideo",
 ]);
-const TV_TYPES = new Set([
-  "tvseries",
-  "tvminiseries",
-  "tvepisode",
-  "tvspecial",
-  "podcastseries",
-  "podcastepisode",
-]);
+// Only series-like TV titles are syncable. Episodes and podcasts are left
+// unclassified so they are reported as unresolved and never fanned out as shows.
+const TV_TYPES = new Set(["tvseries", "tvminiseries", "tvspecial"]);
 
 export interface ImdbTitleMeta {
   title?: string;

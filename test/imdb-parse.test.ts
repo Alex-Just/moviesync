@@ -46,6 +46,7 @@ test("parseImdbRatingsPage returns all rated rows with kinds and native keys", (
     "tt7654321",
   ]);
   assert.deepEqual([...parsed.filmsByImdb.keys()], ["tt1454468"]);
+  assert.deepEqual([...parsed.tvByImdb.keys()], ["tt1234567"]);
   assert.equal(parsed.excludedTv, 1);
   assert.equal(parsed.unresolved.length, 1);
   assert.equal(parsed.unresolved[0]?.imdbId, "tt7654321");
@@ -54,6 +55,21 @@ test("parseImdbRatingsPage returns all rated rows with kinds and native keys", (
   assert.equal(parsed.ratedRows[0]?.originalTitle, "Gravity");
   assert.equal(parsed.ratedRows[0]?.year, 2013);
   assert.equal(parsed.ratedRows[1]?.originalTitle, "Show Original");
+});
+
+test("parseImdbRatingsPage reports TV episodes as unresolved instead of syncing them as shows", () => {
+  const episodeHtml = ratingsHtml.replace('"tvSeries"', '"tvEpisode"');
+  const parsed = parseImdbRatingsPage(episodeHtml);
+  assert.equal(parsed.ratedRows[1]?.kind, "unknown");
+  assert.equal(parsed.tvByImdb.size, 0);
+  assert.equal(parsed.excludedTv, 0);
+  assert.ok(
+    parsed.unresolved.some(
+      (item) =>
+        item.imdbId === "tt1234567" &&
+        /unknown IMDb title type: tvEpisode/i.test(item.reason),
+    ),
+  );
 });
 
 test("parseImdbRatingsPage ignores an unrated row in the DOM", () => {
