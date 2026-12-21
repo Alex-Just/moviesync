@@ -316,11 +316,10 @@ export function parseLetterboxdAutocomplete(
   }
   const out: LetterboxdAutocompleteRow[] = [];
   for (const entry of data) {
-    if (!entry || typeof entry !== "object")
-      throw new SiteError(
-        "schema",
-        "Letterboxd autocomplete entry is not an object",
-      );
+    // Real autocomplete payloads can include unrelated entries with a null
+    // slug (for example unmapped/imported titles). Skip those candidates; the
+    // exact IMDb match is still verified on a real film page before writing.
+    if (!entry || typeof entry !== "object") continue;
     const item = entry as Record<string, unknown>;
     const id = item.id;
     const slug = item.slug;
@@ -334,10 +333,7 @@ export function parseLetterboxdAutocomplete(
       typeof name !== "string" ||
       name === ""
     ) {
-      throw new SiteError(
-        "schema",
-        "Letterboxd autocomplete entry is missing id, slug or name",
-      );
+      continue;
     }
     const row: LetterboxdAutocompleteRow = { filmId: String(id), slug, name };
     if (typeof item.lid === "string" && item.lid !== "") row.lid = item.lid;

@@ -81,8 +81,20 @@ function planOf(actions: AddAction[]): PlanResult {
     differingComplete: [],
     differingTvComplete: [],
     alreadyRatedNative: 0,
-    perTargetPlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
-    perSourcePlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
+    perTargetPlanned: {
+      letterboxd: 0,
+      kinopoisk: 0,
+      criticker: 0,
+      imdb: 0,
+      movielens: 0,
+    },
+    perSourcePlanned: {
+      letterboxd: 0,
+      kinopoisk: 0,
+      criticker: 0,
+      imdb: 0,
+      movielens: 0,
+    },
     conflicts: [],
     unresolved: [],
   };

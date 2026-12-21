@@ -9,6 +9,7 @@ const CONFIG: Config = {
   imdbUserId: "ur12345678",
   kinopoiskUserId: "1234567",
   letterboxdUsername: "sample_user",
+  movielensUsername: "sample_movielens",
 };
 
 function headerHtml(uid: string): string {

@@ -77,6 +77,7 @@ const snapshots: Record<Site, SiteSnapshot> = {
   ),
   criticker: makeSnapshot("criticker", [filmRow("criticker", "tt1", 9)]),
   imdb: makeSnapshot("imdb", []),
+  movielens: makeSnapshot("movielens", []),
 };
 
 const actions = [
@@ -101,8 +102,20 @@ const plan: PlanResult = {
   ],
   differingTvComplete: [],
   alreadyRatedNative: 0,
-  perTargetPlanned: { letterboxd: 0, kinopoisk: 1, criticker: 1, imdb: 0 },
-  perSourcePlanned: { letterboxd: 2, kinopoisk: 0, criticker: 0, imdb: 0 },
+  perTargetPlanned: {
+    letterboxd: 0,
+    kinopoisk: 1,
+    criticker: 1,
+    imdb: 0,
+    movielens: 0,
+  },
+  perSourcePlanned: {
+    letterboxd: 2,
+    kinopoisk: 0,
+    criticker: 0,
+    imdb: 0,
+    movielens: 0,
+  },
   conflicts: [],
   unresolved: [
     {
@@ -239,8 +252,20 @@ test("formatCheckReport handles an empty plan", () => {
     ...plan,
     actions: [],
     allPlannedCount: 0,
-    perTargetPlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
-    perSourcePlanned: { letterboxd: 0, kinopoisk: 0, criticker: 0, imdb: 0 },
+    perTargetPlanned: {
+      letterboxd: 0,
+      kinopoisk: 0,
+      criticker: 0,
+      imdb: 0,
+      movielens: 0,
+    },
+    perSourcePlanned: {
+      letterboxd: 0,
+      kinopoisk: 0,
+      criticker: 0,
+      imdb: 0,
+      movielens: 0,
+    },
     unresolved: [],
   };
   const report = formatCheckReport(empty, snapshots, { now });
