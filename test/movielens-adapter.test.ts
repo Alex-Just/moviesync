@@ -14,6 +14,7 @@ const CONFIG: Config = {
   kinopoiskUserId: "1234567",
   letterboxdUsername: "sample_user",
   movielensUsername: "sample_movielens",
+  myshowsUsername: "sample_myshows",
 };
 const ratingsCsv = readFileSync(
   path.join(import.meta.dirname, "fixtures", "movielens-ratings.csv"),

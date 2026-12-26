@@ -1,4 +1,5 @@
 import {
+  FILM_SITES,
   SITES,
   SITE_LABELS,
   SOURCE_PRIORITY,
@@ -94,7 +95,7 @@ export interface PlanOptions {
 
 export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
   const { snapshots, resolveTarget } = opts;
-  const priority = opts.priority ?? SOURCE_PRIORITY;
+  const customPriority = opts.priority;
   const limit = opts.limit;
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 0)) {
     throw new RangeError(`limit must be a non-negative integer, got ${limit}`);
@@ -260,14 +261,21 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
     return { considered: imdbIds.size, complete, differing };
   }
 
-  const filmPriority = priority;
-  const filteredTvPriority = priority.filter((site) => TV_SITES.includes(site));
-  const tvPriority =
-    filteredTvPriority.length > 0 ? filteredTvPriority : TV_SOURCE_PRIORITY;
+  const filmPriority = customPriority
+    ? customPriority.filter((site) => FILM_SITES.includes(site))
+    : SOURCE_PRIORITY;
+  const effectiveFilmPriority =
+    filmPriority.length > 0 ? filmPriority : SOURCE_PRIORITY;
+  const filteredTvPriority = customPriority?.filter((site) =>
+    TV_SITES.includes(site),
+  );
+  const tvPriority = filteredTvPriority?.length
+    ? filteredTvPriority
+    : TV_SOURCE_PRIORITY;
   const filmGroup = await planGroup(
     "film",
-    SITES,
-    filmPriority,
+    FILM_SITES,
+    effectiveFilmPriority,
     (snapshot) => snapshot.filmsByImdb,
   );
   const tvGroup = await planGroup(
@@ -293,6 +301,7 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
     criticker: 0,
     imdb: 0,
     movielens: 0,
+    myshows: 0,
   };
   const perSourcePlanned = {
     letterboxd: 0,
@@ -300,6 +309,7 @@ export async function planAdditions(opts: PlanOptions): Promise<PlanResult> {
     criticker: 0,
     imdb: 0,
     movielens: 0,
+    myshows: 0,
   };
   for (const candidate of candidates) {
     perTargetPlanned[candidate.target] += 1;

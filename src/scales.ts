@@ -3,28 +3,32 @@ export type Site =
   | "kinopoisk"
   | "criticker"
   | "imdb"
-  | "movielens";
+  | "movielens"
+  | "myshows";
 
-export const SITES: readonly Site[] = [
+// Film-capable sites, in source priority order.
+export const FILM_SITES: readonly Site[] = [
   "letterboxd",
   "kinopoisk",
   "criticker",
   "imdb",
   "movielens",
 ];
-export const SOURCE_PRIORITY: readonly Site[] = [
-  "letterboxd",
+// All configured accounts (used for reads, preflight, reports and executor order).
+export const SITES: readonly Site[] = [...FILM_SITES, "myshows"];
+export const SOURCE_PRIORITY: readonly Site[] = FILM_SITES;
+// Letterboxd and MovieLens carry films only; MyShows is used for TV shows only.
+export const TV_SITES: readonly Site[] = [
   "kinopoisk",
   "criticker",
   "imdb",
-  "movielens",
+  "myshows",
 ];
-// Letterboxd and MovieLens carry films only, so TV is planned across these sites.
-export const TV_SITES: readonly Site[] = ["kinopoisk", "criticker", "imdb"];
 export const TV_SOURCE_PRIORITY: readonly Site[] = [
   "kinopoisk",
   "criticker",
   "imdb",
+  "myshows",
 ];
 export const SITE_LABELS: Record<Site, string> = {
   letterboxd: "Letterboxd",
@@ -32,6 +36,7 @@ export const SITE_LABELS: Record<Site, string> = {
   criticker: "Criticker",
   imdb: "IMDb",
   movielens: "MovieLens",
+  myshows: "MyShows",
 };
 
 function requireFinite(value: number, label: string): number {
@@ -81,6 +86,17 @@ export function normalizeMovielensStars(stars: number): number {
   return normalizeFiveStarRating(stars, "MovieLens rating");
 }
 
+/** MyShows accepts whole stars 1-5, normalized to even levels on the 1-10 scale. */
+export function normalizeMyshowsStars(stars: number): number {
+  requireFinite(stars, "MyShows rating");
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+    throw new RangeError(
+      `MyShows rating must be an integer from 1 to 5, got ${stars}`,
+    );
+  }
+  return stars * 2;
+}
+
 export function normalizeCritickerScore(score: number): number {
   requireFinite(score, "Criticker score");
   if (score < 0 || score > 100) {
@@ -91,6 +107,11 @@ export function normalizeCritickerScore(score: number): number {
   return Math.min(10, Math.max(1, Math.round(score / 10)));
 }
 
+export function expectedNormalizedAfterWrite(site: Site, k: number): number {
+  const written = writeValue(site, k);
+  return site === "myshows" ? normalizeMyshowsStars(written) : k;
+}
+
 export function writeValue(site: Site, k: number): number {
   assertNormalized(k);
   switch (site) {
@@ -99,6 +120,9 @@ export function writeValue(site: Site, k: number): number {
       return k / 2;
     case "criticker":
       return k * 10;
+    case "myshows":
+      // Whole stars only: nearest star to the normalized 1-10 value.
+      return Math.max(1, Math.min(5, Math.round(k / 2)));
     case "imdb":
     case "kinopoisk":
       return k;

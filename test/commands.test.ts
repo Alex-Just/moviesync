@@ -42,10 +42,11 @@ const CONFIG: Config = {
   kinopoiskUserId: "1234567",
   letterboxdUsername: "sample_user",
   movielensUsername: "sample_movielens",
+  myshowsUsername: "sample_myshows",
 };
 
 function normalizeForFake(site: Site, value: number): number {
-  if (site === "letterboxd" || site === "movielens")
+  if (site === "letterboxd" || site === "movielens" || site === "myshows")
     return Math.round(value * 2);
   if (site === "criticker")
     return Math.min(10, Math.max(1, Math.round(value / 10)));
@@ -93,6 +94,7 @@ class FakeAdapter implements SiteAdapter {
     if (this.site === "kinopoisk") return "https://www.kinopoisk.ru/";
     if (this.site === "criticker") return "https://www.criticker.com/ratings/";
     if (this.site === "movielens") return "https://movielens.org/profile";
+    if (this.site === "myshows") return "https://en.myshows.me/";
     return "https://www.imdb.com/";
   }
 
@@ -407,6 +409,7 @@ test("runLogin opens login tabs, polls until all identities pass and prints only
     "https://www.criticker.com/ratings/",
     "https://www.imdb.com/",
     "https://movielens.org/profile",
+    "https://en.myshows.me/",
   ]);
   assert.deepEqual(sleeps, [7]);
   assert.equal(adapters.kinopoisk.checkCalls, 2);
@@ -415,7 +418,7 @@ test("runLogin opens login tabs, polls until all identities pass and prints only
   assert.match(text, /Letterboxd: logged in as sample_user/);
   assert.match(text, /Kinopoisk: not_logged_in/);
   assert.match(text, /Kinopoisk: logged in as 1234567/);
-  assert.match(text, /All five sites are logged in\./);
+  assert.match(text, /All six sites are logged in\./);
   assert.equal((text.match(/Letterboxd: logged in/g) ?? []).length, 1);
   assert.deepEqual(errs, []);
 });

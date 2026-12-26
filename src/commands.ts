@@ -206,7 +206,7 @@ export async function runLogin(
     await ctx.session.newPage(ctx.adapters[site].loginUrl(ctx.config));
   }
   ctx.write(
-    "Opened the moviesync Chrome window. Log in to all five sites there.",
+    "Opened the moviesync Chrome window. Log in to all six sites there.",
   );
 
   const lastStatus = new Map<Site, string>();
@@ -254,7 +254,7 @@ export async function runLogin(
       if (!result.ok) allOk = false;
     }
     if (allOk) {
-      ctx.write("All five sites are logged in.");
+      ctx.write("All six sites are logged in.");
       return 0;
     }
     if (poll < maxPolls) await ctx.sleep(pollMs);

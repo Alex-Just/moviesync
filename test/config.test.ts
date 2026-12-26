@@ -8,7 +8,7 @@ import { loadConfig, resolvePaths } from "../src/config.ts";
 const tmp = mkdtempSync(path.join(os.tmpdir(), "moviesync-config-"));
 test.after(() => rmSync(tmp, { recursive: true, force: true }));
 
-test("loadConfig reads and validates the five handles", () => {
+test("loadConfig reads and validates the six handles", () => {
   const file = path.join(tmp, "config.json");
   writeFileSync(
     file,
@@ -18,6 +18,7 @@ test("loadConfig reads and validates the five handles", () => {
       kinopoiskUserId: "1234567",
       letterboxdUsername: "sample_user",
       movielensUsername: "sample_movielens",
+      myshowsUsername: "sample_myshows",
     }),
   );
   const cfg = loadConfig(file);
@@ -26,6 +27,7 @@ test("loadConfig reads and validates the five handles", () => {
   assert.equal(cfg.kinopoiskUserId, "1234567");
   assert.equal(cfg.letterboxdUsername, "sample_user");
   assert.equal(cfg.movielensUsername, "sample_movielens");
+  assert.equal(cfg.myshowsUsername, "sample_myshows");
 });
 
 test("loadConfig rejects malformed or incomplete files", () => {
@@ -41,6 +43,7 @@ test("loadConfig rejects malformed or incomplete files", () => {
       kinopoiskUserId: "abc",
       letterboxdUsername: "d",
       movielensUsername: "e",
+      myshowsUsername: "f",
     }),
     JSON.stringify({
       critickerUsername: "a",
@@ -48,6 +51,7 @@ test("loadConfig rejects malformed or incomplete files", () => {
       kinopoiskUserId: "123",
       letterboxdUsername: "",
       movielensUsername: "e",
+      myshowsUsername: "f",
     }),
     JSON.stringify({
       critickerUsername: 5,
@@ -55,6 +59,7 @@ test("loadConfig rejects malformed or incomplete files", () => {
       kinopoiskUserId: "123",
       letterboxdUsername: "d",
       movielensUsername: "e",
+      myshowsUsername: "f",
     }),
     JSON.stringify({
       critickerUsername: "a",
@@ -68,6 +73,15 @@ test("loadConfig rejects malformed or incomplete files", () => {
       kinopoiskUserId: "123",
       letterboxdUsername: "d",
       movielensUsername: "bad user",
+      myshowsUsername: "f",
+    }),
+    JSON.stringify({
+      critickerUsername: "a",
+      imdbUserId: "b",
+      kinopoiskUserId: "123",
+      letterboxdUsername: "d",
+      movielensUsername: "e",
+      myshowsUsername: "bad user",
     }),
   ]) {
     writeFileSync(bad, contents);

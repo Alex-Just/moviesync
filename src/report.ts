@@ -41,9 +41,9 @@ export function formatCheckReport(
   lines.push("Ratings read:");
   for (const site of SITES) {
     const snapshot = snapshots[site];
-    const ratedFilms = snapshot.ratedRows
-      .filter((row) => row.kind === "film")
-      .length.toLocaleString("en-US");
+    const filmCount = snapshot.ratedRows.filter(
+      (row) => row.kind === "film",
+    ).length;
     const ratedTv = snapshot.ratedRows.filter(
       (row) => row.kind === "tv",
     ).length;
@@ -51,11 +51,18 @@ export function formatCheckReport(
     if (snapshot.unresolved.length > 0)
       extras.push(`${snapshot.unresolved.length} unresolved`);
     const suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
-    const tvPart =
-      ratedTv > 0 ? ` + ${ratedTv.toLocaleString("en-US")} TV` : "";
-    lines.push(
-      `  ${SITE_LABELS[site].padEnd(11)} ${ratedFilms} rated films${tvPart}${suffix}`,
-    );
+    const label = SITE_LABELS[site].padEnd(11);
+    if (filmCount === 0 && ratedTv > 0) {
+      lines.push(
+        `  ${label} ${ratedTv.toLocaleString("en-US")} rated TV shows${suffix}`,
+      );
+    } else {
+      const tvPart =
+        ratedTv > 0 ? ` + ${ratedTv.toLocaleString("en-US")} TV` : "";
+      lines.push(
+        `  ${label} ${filmCount.toLocaleString("en-US")} rated films${tvPart}${suffix}`,
+      );
+    }
   }
 
   lines.push("");
