@@ -162,7 +162,7 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 - Automated rating on Kinopoisk may violate its terms of use. The tool is personal, paced, additive, and only runs when you call `sync`, but you use it at your own risk.
 - There is no overwrite/undo feature by design. To remove a rating added by the tool, remove it on that site directly; re-running will not re-add it unless the rating disappears.
 - TV sync covers Kinopoisk, Criticker, IMDb and MyShows; Letterboxd and MovieLens have no TV libraries. TV titles are matched by exact IMDb ID, and Criticker TV rows are verified on their `/tv/` page before writing.
-- MyShows has no reverse IMDb lookup for movies, so film targets are found by searching TMDB titles on MyShows and checking up to 12 candidate details per title query for an exact IMDb ID match. If nothing matches, the action is reported as unresolved and nothing is written; a cached link is reused on later runs.
+- MyShows has no reverse IMDb lookup for movies, so film targets are found by searching TMDB titles on MyShows and checking up to 12 candidate details per title query for an exact IMDb ID match. Search results not yet linked to a MyShows movie (id 0) are skipped. If nothing matches, the action is reported as unresolved and nothing is written; a cached link is reused on later runs.
 - Users with very large IMDb libraries (multiple pages) should verify the first `check` report; pagination is implemented defensively and fails closed if pages repeat or counts mismatch.
 
 ## Unresolved and conflicts

@@ -552,6 +552,13 @@ test("MyShows target resolution searches movies, verifies exact IMDb ID and cach
       return {
         result: [
           {
+            id: 0,
+            externalId: 1462579,
+            title: "The Matrix",
+            titleOriginal: "The Matrix",
+            year: 1999,
+          },
+          {
             id: 1746,
             externalId: 604,
             title: "The Matrix Reloaded",

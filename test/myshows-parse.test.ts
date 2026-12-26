@@ -209,8 +209,15 @@ test("parseMyshowsMovieSearch validates candidate entries and keeps metadata", (
       { movieId: "5" },
     ],
   );
+  assert.deepEqual(
+    parseMyshowsMovieSearch([
+      { id: 0, externalId: 1462579, title: "Unknown", year: 2024 },
+      { id: "0", title: "Also unmapped" },
+      { id: 960, title: "The Matrix", year: 1999 },
+    ]),
+    [{ movieId: "960", title: "The Matrix", year: 1999 }],
+  );
   assert.throws(() => parseMyshowsMovieSearch({}), SiteError);
   assert.throws(() => parseMyshowsMovieSearch([null]), SiteError);
   assert.throws(() => parseMyshowsMovieSearch([{ title: "No Id" }]), SiteError);
-  assert.throws(() => parseMyshowsMovieSearch([{ id: 0 }]), SiteError);
 });

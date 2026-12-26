@@ -187,7 +187,8 @@ export function parseMyshowsMovieSearch(
       "MyShows movies.SearchExternalMovies result is not an array",
     );
   }
-  return result.map((raw) => {
+  const candidates: MyshowsMovieSearchResult[] = [];
+  for (const raw of result) {
     const item = asRecord(raw);
     if (!item) {
       throw new SiteError(
@@ -195,6 +196,9 @@ export function parseMyshowsMovieSearch(
         "MyShows movie search entry is not an object",
       );
     }
+    // TMDB-only results not yet mapped to a MyShows movie carry id 0 and
+    // cannot be inspected via movies.GetById, so skip them.
+    if (item.id === 0 || item.id === "0") continue;
     const movieId = parsePositiveId(item.id, "MyShows movie search");
     const candidate: MyshowsMovieSearchResult = { movieId };
     if (typeof item.title === "string" && item.title.trim() !== "") {
@@ -213,8 +217,9 @@ export function parseMyshowsMovieSearch(
     ) {
       candidate.year = item.year;
     }
-    return candidate;
-  });
+    candidates.push(candidate);
+  }
+  return candidates;
 }
 
 export function extractMyshowsLogin(result: unknown): string | undefined {
