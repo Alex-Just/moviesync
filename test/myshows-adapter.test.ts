@@ -411,6 +411,67 @@ test("MyShows write rates the show through JSON-RPC and rejects invalid or uncon
   );
 });
 
+test("MyShows write tracks an untracked show as watching before rating it", async () => {
+  const methods: string[] = [];
+  let rateCalls = 0;
+  const untracked = fakeMyshows((method, params) => {
+    methods.push(method);
+    if (method === "manage.RateShow") {
+      rateCalls += 1;
+      assert.deepEqual(params, { id: 70904, rating: 5 });
+      return { result: rateCalls > 1 };
+    }
+    if (method === "manage.SetShowStatus") {
+      assert.deepEqual(params, { id: 70904, status: "watching" });
+      return { result: true };
+    }
+    throw new Error(`unexpected method ${method}`);
+  });
+  await createMyshowsAdapter().write(
+    untracked.session,
+    {
+      site: "myshows",
+      imdbId: "tt13623632",
+      nativeKey: "show:70904",
+      showId: "70904",
+    },
+    5,
+    CONFIG,
+  );
+  assert.deepEqual(methods, [
+    "manage.RateShow",
+    "manage.SetShowStatus",
+    "manage.RateShow",
+  ]);
+
+  const trackFailedMethods: string[] = [];
+  const trackFailed = fakeMyshows((method) => {
+    trackFailedMethods.push(method);
+    return { result: false };
+  });
+  await assert.rejects(
+    createMyshowsAdapter().write(
+      trackFailed.session,
+      {
+        site: "myshows",
+        imdbId: "tt13623632",
+        nativeKey: "show:70904",
+        showId: "70904",
+      },
+      5,
+      CONFIG,
+    ),
+    (error: unknown) =>
+      error instanceof SiteError &&
+      error.kind === "rejected" &&
+      /did not confirm rating 5/.test(error.message),
+  );
+  assert.deepEqual(trackFailedMethods, [
+    "manage.RateShow",
+    "manage.SetShowStatus",
+  ]);
+});
+
 test("MyShows read loads rated movies with cached links and skips unrated movies", async () => {
   const fake = fakeMyshows((method, params) => {
     if (method === "profile.ShowStatuses") return { result: [] };
