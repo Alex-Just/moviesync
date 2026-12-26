@@ -806,15 +806,32 @@ export function createMyshowsAdapter(): SiteAdapter {
         );
       }
       const page = await session.ensureTab("myshows", HOME_URL);
-      const result = isMovie
-        ? await rpc(session, page, "manage.RateMovie", {
-            movieId: Number(id),
-            rating: value,
-          })
-        : await rpc(session, page, "manage.RateShow", {
+      let result: unknown;
+      if (isMovie) {
+        result = await rpc(session, page, "manage.RateMovie", {
+          movieId: Number(id),
+          rating: value,
+        });
+      } else {
+        result = await rpc(session, page, "manage.RateShow", {
+          id: Number(id),
+          rating: value,
+        });
+        if (result !== true) {
+          // MyShows rejects ratings for shows that are not tracked yet. Its
+          // own rating flow first adds the show as "watching", then rates it.
+          const tracked = await rpc(session, page, "manage.SetShowStatus", {
             id: Number(id),
-            rating: value,
+            status: "watching",
           });
+          if (tracked === true) {
+            result = await rpc(session, page, "manage.RateShow", {
+              id: Number(id),
+              rating: value,
+            });
+          }
+        }
+      }
       if (result !== true) {
         throw new SiteError(
           "rejected",
