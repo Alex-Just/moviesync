@@ -78,7 +78,10 @@ const snapshots: Record<Site, SiteSnapshot> = {
   criticker: makeSnapshot("criticker", [filmRow("criticker", "tt1", 9)]),
   imdb: makeSnapshot("imdb", []),
   movielens: makeSnapshot("movielens", []),
-  myshows: makeSnapshot("myshows", [tvRow("myshows", "tv:1")]),
+  myshows: makeSnapshot("myshows", [
+    filmRow("myshows", "tt1", 9),
+    tvRow("myshows", "tv:1"),
+  ]),
 };
 
 const actions = [
@@ -140,7 +143,7 @@ test("formatCheckReport shows reads, plan totals, sources, untouched and unresol
   assert.match(report, /Kinopoisk\s+2 rated films \+ 1 TV \(1 unresolved\)/);
   assert.match(report, /Criticker\s+1 rated films?/);
   assert.match(report, /IMDb\s+0 rated films?/);
-  assert.match(report, /MyShows\s+1 rated TV show/);
+  assert.match(report, /MyShows\s+1 rated films \+ 1 TV/);
   assert.match(report, /Would add 2 ratings:/);
   assert.match(report, /→ Kinopoisk\s+1/);
   assert.match(report, /→ Criticker\s+1/);

@@ -555,18 +555,41 @@ test("refresh read failure blocks all writes for that site and leaves other site
   store.close();
 });
 
-test("MyShows rounded whole-star write verifies at its rounded normalized level", async () => {
-  const roundedAction: AddAction = {
+test("MyShows half-star TV write verifies at the exact normalized level", async () => {
+  const halfStarAction: AddAction = {
     ...action("myshows", "ttShow", 7),
     kind: "tv",
     title: "A Show",
     source: "imdb",
   };
-  const { dbPath, store, runId, bySite, opts } = setup([roundedAction]);
-  const result = await applyPlan(opts, planOf([roundedAction]), runId);
-  assert.equal(roundedAction.targetValue, 4);
+  const { dbPath, store, runId, bySite, opts } = setup([halfStarAction]);
+  const result = await applyPlan(opts, planOf([halfStarAction]), runId);
+  assert.equal(halfStarAction.targetValue, 3.5);
   assert.equal(bySite.myshows.writes.length, 1);
-  assert.equal(bySite.myshows.writes[0]?.value, 4);
+  assert.equal(bySite.myshows.writes[0]?.value, 3.5);
+  assert.equal(result.applied, 1);
+  assert.equal(result.verified, 1);
+  assert.equal(result.unverified, 0);
+  assert.deepEqual(
+    dbActions(dbPath).map((row) => row.status),
+    ["verified"],
+  );
+  store.close();
+});
+
+test("MyShows half-star film write verifies at the exact normalized level", async () => {
+  const halfStarAction: AddAction = {
+    ...action("myshows", "tt1431045", 7, "film:196"),
+    title: "Deadpool",
+    source: "imdb",
+  };
+  halfStarAction.targetRef.filmId = "196";
+  const { dbPath, store, runId, bySite, opts } = setup([halfStarAction]);
+  const result = await applyPlan(opts, planOf([halfStarAction]), runId);
+  assert.equal(halfStarAction.targetValue, 3.5);
+  assert.equal(bySite.myshows.writes.length, 1);
+  assert.equal(bySite.myshows.writes[0]?.ref.nativeKey, "film:196");
+  assert.equal(bySite.myshows.writes[0]?.value, 3.5);
   assert.equal(result.applied, 1);
   assert.equal(result.verified, 1);
   assert.equal(result.unverified, 0);

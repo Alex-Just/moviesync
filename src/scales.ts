@@ -13,11 +13,13 @@ export const FILM_SITES: readonly Site[] = [
   "criticker",
   "imdb",
   "movielens",
+  "myshows",
 ];
 // All configured accounts (used for reads, preflight, reports and executor order).
-export const SITES: readonly Site[] = [...FILM_SITES, "myshows"];
+// Every site now carries films, so film-capable sites are all sites.
+export const SITES: readonly Site[] = FILM_SITES;
 export const SOURCE_PRIORITY: readonly Site[] = FILM_SITES;
-// Letterboxd and MovieLens carry films only; MyShows is used for TV shows only.
+// Letterboxd and MovieLens carry films only; the other sites carry films and TV.
 export const TV_SITES: readonly Site[] = [
   "kinopoisk",
   "criticker",
@@ -86,15 +88,9 @@ export function normalizeMovielensStars(stars: number): number {
   return normalizeFiveStarRating(stars, "MovieLens rating");
 }
 
-/** MyShows accepts whole stars 1-5, normalized to even levels on the 1-10 scale. */
+/** MyShows accepts half-stars from 0.5 to 5, normalized like Letterboxd. */
 export function normalizeMyshowsStars(stars: number): number {
-  requireFinite(stars, "MyShows rating");
-  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
-    throw new RangeError(
-      `MyShows rating must be an integer from 1 to 5, got ${stars}`,
-    );
-  }
-  return stars * 2;
+  return normalizeFiveStarRating(stars, "MyShows rating");
 }
 
 export function normalizeCritickerScore(score: number): number {
@@ -107,9 +103,10 @@ export function normalizeCritickerScore(score: number): number {
   return Math.min(10, Math.max(1, Math.round(score / 10)));
 }
 
+/** Every site's stored grid round-trips exactly to the normalized level. */
 export function expectedNormalizedAfterWrite(site: Site, k: number): number {
-  const written = writeValue(site, k);
-  return site === "myshows" ? normalizeMyshowsStars(written) : k;
+  writeValue(site, k);
+  return k;
 }
 
 export function writeValue(site: Site, k: number): number {
@@ -117,12 +114,10 @@ export function writeValue(site: Site, k: number): number {
   switch (site) {
     case "letterboxd":
     case "movielens":
+    case "myshows":
       return k / 2;
     case "criticker":
       return k * 10;
-    case "myshows":
-      // Whole stars only: nearest star to the normalized 1-10 value.
-      return Math.max(1, Math.min(5, Math.round(k / 2)));
     case "imdb":
     case "kinopoisk":
       return k;
