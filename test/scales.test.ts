@@ -34,25 +34,26 @@ test("Letterboxd and MovieLens half-stars normalize to 1..10", () => {
   assert.throws(() => normalizeMovielensStars(5.5));
 });
 
-test("MyShows whole-star ratings normalize to even levels and round-trip", () => {
+test("MyShows half-star ratings normalize to 1..10 and round-trip", () => {
   assert.deepEqual(
-    [1, 2, 3, 4, 5].map(normalizeMyshowsStars),
-    [2, 4, 6, 8, 10],
+    [0.5, 1, 2.5, 3.5, 4.5, 5].map(normalizeMyshowsStars),
+    [1, 2, 5, 7, 9, 10],
   );
   assert.throws(() => normalizeMyshowsStars(0));
-  assert.throws(() => normalizeMyshowsStars(3.5));
-  assert.throws(() => normalizeMyshowsStars(6));
+  assert.throws(() => normalizeMyshowsStars(3.25));
+  assert.throws(() => normalizeMyshowsStars(5.5));
   for (let k = 1; k <= 10; k++) {
     const written = writeValue("myshows", k);
-    assert.ok(Number.isInteger(written) && written >= 1 && written <= 5);
-    assert.equal(expectedNormalizedAfterWrite("myshows", k), written * 2);
+    assert.equal(written, k / 2);
+    assert.equal(normalizeMyshowsStars(written), k);
+    assert.equal(expectedNormalizedAfterWrite("myshows", k), k);
     assert.equal(expectedNormalizedAfterWrite("imdb", k), k);
   }
   assert.deepEqual(
     Array.from({ length: 10 }, (_, i) =>
       expectedNormalizedAfterWrite("myshows", i + 1),
     ),
-    [2, 2, 4, 4, 6, 6, 8, 8, 10, 10],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   );
 });
 
@@ -82,6 +83,10 @@ test("write values map one normalized scale to each site", () => {
     assert.equal(writeValue("movielens", k), k / 2);
     assert.equal(writeValue("criticker", k), k * 10);
   }
+  assert.deepEqual(
+    Array.from({ length: 10 }, (_, i) => writeValue("myshows", i + 1)),
+    [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
+  );
   assert.throws(() => writeValue("letterboxd", 0));
   assert.throws(() => writeValue("criticker", 11));
   assert.equal(assertNormalized(7), 7);
@@ -95,8 +100,16 @@ test("site ordering and priority are fixed as designed", () => {
     "criticker",
     "imdb",
     "movielens",
+    "myshows",
   ]);
-  assert.deepEqual(SITES, [...FILM_SITES, "myshows"]);
+  assert.deepEqual(SITES, [
+    "letterboxd",
+    "kinopoisk",
+    "criticker",
+    "imdb",
+    "movielens",
+    "myshows",
+  ]);
   assert.deepEqual(SOURCE_PRIORITY, FILM_SITES);
   assert.equal(SITE_LABELS.kinopoisk, "Kinopoisk");
   assert.equal(SITE_LABELS.movielens, "MovieLens");
@@ -109,5 +122,6 @@ test("site ordering and priority are fixed as designed", () => {
     "myshows",
   ]);
   assert.equal(TV_SITES.includes("letterboxd"), false);
-  assert.equal(FILM_SITES.includes("myshows"), false);
+  assert.equal(FILM_SITES.includes("myshows"), true);
+  assert.equal(TV_SITES.includes("myshows"), true);
 });

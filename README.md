@@ -11,7 +11,7 @@ A small local CLI that fills **missing** film and TV ratings across six accounts
 - MovieLens
 - MyShows
 
-Films sync across Letterboxd, Kinopoisk, Criticker, IMDb and MovieLens. TV shows sync across Kinopoisk, Criticker, IMDb and MyShows; Letterboxd and MovieLens carry films only, and MyShows is used for TV shows only (its movie ratings are not synced).
+Films sync across Letterboxd, Kinopoisk, Criticker, IMDb, MovieLens and MyShows. TV shows sync across Kinopoisk, Criticker, IMDb and MyShows; Letterboxd and MovieLens carry films only.
 
 It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Titles without a rating (watched-only, watchlist) are ignored completely.
 
@@ -110,7 +110,7 @@ For every film rated on at least one site, and every TV show rated on at least o
 
 1. If a site already has a rating, it is left untouched even when values differ.
 2. If a supported site has no rating, one is added using the first available source in priority order:
-   - **Films:** Letterboxd → Kinopoisk → Criticker → IMDb → MovieLens
+   - **Films:** Letterboxd → Kinopoisk → Criticker → IMDb → MovieLens → MyShows
    - **TV:** Kinopoisk → Criticker → IMDb → MyShows
 3. Before writing, the target is re-read; the action is skipped if the title now has a rating under either its IMDb ID **or** its site-native ID (this catches target rows whose IMDb ID is missing or whose type is unknown). If a title is already rated under the other kind for the same IMDb ID (for example, classified as a film on one site and TV on another), it is not rated a second time.
 4. Each write is verified by re-reading the target. A title marked watched-but-unrated on the target is still filled with a rating.
@@ -128,20 +128,20 @@ Everything is normalized to an integer 1–10, then mapped back on write:
 | Kinopoisk | 1–10 integer | as-is | `k` |
 | Letterboxd | 0.5–5.0 half-stars | `stars × 2` | `k / 2` |
 | MovieLens | 0.5–5.0 half-stars | `stars × 2` | `k / 2` |
-| MyShows | 1–5 whole stars | `stars × 2` | `clamp(round(k / 2), 1, 5)` |
+| MyShows | 0.5–5.0 half-stars | `stars × 2` | `k / 2` |
 | Criticker | 0–100 integer | `clamp(round(score / 10), 1, 10)` | `k × 10` |
 
 For Letterboxd, `k / 2` is the star value shown in the UI; the rating form endpoint encodes it as Letterboxd's internal integer half-star scale (`k`, 1–10).
 
-MyShows accepts only whole stars from 1 to 5, so a normalized 1–10 source rating is rounded to the nearest star when written there and verification expects the rounded even normalized level (2, 4, 6, 8 or 10).
+MyShows accepts half-stars from 0.5 to 5.0 (the site's rating widget offers a half-star on each side of every star), so `k / 2` round-trips exactly.
 
 Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nearest level for propagation elsewhere but are never changed. Criticker scores 0–14 normalize to 1.
 
 ### Scope
 
-- **Included films:** films, shorts, documentaries, TV movies and film-like Kinopoisk `Video` entries that have an exact IMDb ID. MovieLens ratings are read from its ratings CSV export (`/api/users/me/movielens-ratings.csv`).
+- **Included films:** films, shorts, documentaries, TV movies and film-like Kinopoisk `Video` entries that have an exact IMDb ID. MovieLens ratings are read from its ratings CSV export (`/api/users/me/movielens-ratings.csv`); MyShows movie ratings are read from `profile.MovieStatuses` with `movies.GetById` supplying the IMDb ID.
 - **Included TV:** TV series, mini-series and TV specials on Kinopoisk (`TvSeries`, `TvShow`, `MiniSeries`), Criticker (`/tv/` rows), IMDb series-like title types and MyShows tracked shows with a rating, matched by exact IMDb ID. TV rows without an IMDb ID are reported as unresolved.
-- **Targets:** Letterboxd and MovieLens are film-only. MyShows is TV-only. TV additions are planned only for Kinopoisk, Criticker, IMDb and MyShows. MovieLens target lookups use its search API and accept only an exact IMDb ID match; writes use MovieLens's own rating endpoint. MyShows target lookups use its external-IMDb lookup and writes use its `manage.RateShow` RPC. MyShows movie ratings are ignored.
+- **Targets:** Letterboxd and MovieLens are film-only. Film additions are planned for all six sites; TV additions are planned only for Kinopoisk, Criticker, IMDb and MyShows. MovieLens target lookups use its search API and accept only an exact IMDb ID match; writes use MovieLens's own rating endpoint. MyShows show target lookups use its external-IMDb lookup (`shows.GetByExternalId`) and writes use `manage.RateShow`. MyShows movie target lookups search TMDB titles via `movies.SearchExternalMovies`, check candidate details with `movies.GetById` for an exact IMDb ID match, and write through `manage.RateMovie`.
 - **Excluded:** unknown title types, and IMDb episodes and podcasts (reported as unresolved), so episodes are never fanned out as shows.
 - **Ignored:** items without a rating, watch status, watchlists, reviews, diaries, likes and favourites.
 
@@ -158,15 +158,16 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 
 ## Limitations and risks
 
-- Writes and some reads use undocumented internal endpoints (IMDb GraphQL `rateTitle`, Letterboxd rating form, Kinopoisk `MovieSetVote`, Criticker `submitRating.php`, MovieLens ratings and search APIs, MyShows JSON-RPC (`manage.RateShow`)). A site change can break an adapter; adapters fail closed with an error instead of guessing.
+- Writes and some reads use undocumented internal endpoints (IMDb GraphQL `rateTitle`, Letterboxd rating form, Kinopoisk `MovieSetVote`, Criticker `submitRating.php`, MovieLens ratings and search APIs, MyShows JSON-RPC `manage.RateShow` and `manage.RateMovie`). A site change can break an adapter; adapters fail closed with an error instead of guessing.
 - Automated rating on Kinopoisk may violate its terms of use. The tool is personal, paced, additive, and only runs when you call `sync`, but you use it at your own risk.
 - There is no overwrite/undo feature by design. To remove a rating added by the tool, remove it on that site directly; re-running will not re-add it unless the rating disappears.
-- TV sync covers Kinopoisk, Criticker and IMDb only; Letterboxd has no TV library. TV titles are matched by exact IMDb ID, and Criticker TV rows are verified on their `/tv/` page before writing.
+- TV sync covers Kinopoisk, Criticker, IMDb and MyShows; Letterboxd and MovieLens have no TV libraries. TV titles are matched by exact IMDb ID, and Criticker TV rows are verified on their `/tv/` page before writing.
+- MyShows has no reverse IMDb lookup for movies, so film targets are found by searching TMDB titles on MyShows and checking up to 12 candidate details per title query for an exact IMDb ID match. If nothing matches, the action is reported as unresolved and nothing is written; a cached link is reused on later runs.
 - Users with very large IMDb libraries (multiple pages) should verify the first `check` report; pagination is implemented defensively and fails closed if pages repeat or counts mismatch.
 
 ## Unresolved and conflicts
 
-- **Unresolved / not found** — every entry is listed, including source rows with no exact ID mapping (for example, a Criticker row with a blank `IMDB ID`, a Letterboxd film page without an IMDb link, a MyShows show without an IMDb ID, a film or TV row without a Wikidata Kinopoisk mapping, an ambiguous Wikidata IMDb ID, or an ambiguous Kinopoisk candidate failing its title/year check) and target lookups with no exact match. Nothing is written for those entries; fix manually or ignore.
+- **Unresolved / not found** — every entry is listed, including source rows with no exact ID mapping (for example, a Criticker row with a blank `IMDB ID`, a Letterboxd film page without an IMDb link, a MyShows show or movie without an IMDb ID, a MyShows movie search with no exact IMDb match, a film or TV row without a Wikidata Kinopoisk mapping, an ambiguous Wikidata IMDb ID, or an ambiguous Kinopoisk candidate failing its title/year check) and target lookups with no exact match. Nothing is written for those entries; fix manually or ignore.
 - **Conflicts** — duplicate entries for one IMDb ID on one site with different scores. The site counts as already rated and is withheld as a source; existing entries are never modified.
 - **Different ratings already present** — the title is rated on every supported site (or matched natively), so nothing is written; values are shown with `--verbose`.
 

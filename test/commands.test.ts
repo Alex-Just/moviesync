@@ -273,7 +273,7 @@ test("runCheck writes the report, returns 0 and never writes ratings or creates 
   for (const site of SITES) assert.equal(adapters[site].writes.length, 0);
   const text = out.join("\n");
   assert.match(text, /Moviesync — 2026-12-20 22:15 UTC/);
-  assert.match(text, /Would add 4 ratings:/);
+  assert.match(text, /Would add 5 ratings:/);
   assert.equal(rawRows(dbPath, "runs").length, 0);
 });
 
@@ -285,7 +285,7 @@ test("runSync respects a declined confirmation and writes nothing", async () => 
   const code = await runSync(ctx);
   assert.equal(code, 0);
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0] ?? "", /Apply 4 addition\(s\)\? \[y\/N\]/);
+  assert.match(prompts[0] ?? "", /Apply 5 addition\(s\)\? \[y\/N\]/);
   for (const site of SITES) assert.equal(adapters[site].writes.length, 0);
   assert.match(out.join("\n"), /Cancelled\. Nothing was changed\./);
   assert.equal(rawRows(dbPath, "runs").length, 0);
@@ -314,7 +314,7 @@ test("runSync revalidates account identity after confirmation before writing", a
   for (const site of SITES) assert.equal(adapters[site].writes.length, 0);
   assert.equal(rawRows(dbPath, "runs").length, 0);
   assert.equal(rawRows(dbPath, "actions").length, 0);
-  assert.match(out.join("\n"), /Would add 4 ratings:/);
+  assert.match(out.join("\n"), /Would add 5 ratings:/);
 });
 
 test("runSync with --yes writes, verifies, records the run and returns 0", async () => {
@@ -330,22 +330,23 @@ test("runSync with --yes writes, verifies, records the run and returns 0", async
   assert.equal(adapters.criticker.writes.length, 1);
   assert.equal(adapters.imdb.writes.length, 1);
   assert.equal(adapters.movielens.writes.length, 1);
+  assert.equal(adapters.myshows.writes.length, 1);
   assert.match(
     out.join("\n"),
-    /Sync complete — 4 added, 4 verified, 0 failed, 0 unverified, 0 skipped \(already rated\), 0 not attempted\./,
+    /Sync complete — 5 added, 5 verified, 0 failed, 0 unverified, 0 skipped \(already rated\), 0 not attempted\./,
   );
   const runs = rawRows(dbPath, "runs");
   assert.equal(runs.length, 1);
   assert.equal(runs[0]?.mode, "sync");
-  assert.equal(runs[0]?.planned, 4);
-  assert.equal(runs[0]?.applied, 4);
-  assert.equal(runs[0]?.verified, 4);
+  assert.equal(runs[0]?.planned, 5);
+  assert.equal(runs[0]?.applied, 5);
+  assert.equal(runs[0]?.verified, 5);
   assert.equal(runs[0]?.failed, 0);
   assert.equal(runs[0]?.skipped, 0);
   assert.ok(runs[0]?.finished_at);
   assert.deepEqual(
     rawRows(dbPath, "actions").map((a) => a.status),
-    ["verified", "verified", "verified", "verified"],
+    ["verified", "verified", "verified", "verified", "verified"],
   );
 });
 
@@ -362,12 +363,13 @@ test("runSync returns 1 when any write fails or remains unverified", async () =>
   assert.equal(adapters.kinopoisk.writes.length, 1);
   assert.equal(adapters.imdb.writes.length, 1);
   assert.equal(adapters.movielens.writes.length, 1);
+  assert.equal(adapters.myshows.writes.length, 1);
   assert.equal(adapters.criticker.writes.length, 1);
-  assert.match(out.join("\n"), /3 added, 3 verified, 1 failed, 0 unverified/);
+  assert.match(out.join("\n"), /4 added, 4 verified, 1 failed, 0 unverified/);
   assert.match(out.join("\n"), /Criticker .*not accepted/);
   const runs = rawRows(dbPath, "runs");
   assert.equal(runs[0]?.failed, 1);
-  assert.equal(runs[0]?.verified, 3);
+  assert.equal(runs[0]?.verified, 4);
 });
 
 test("runLogin exits 130 immediately when already aborted", async () => {
