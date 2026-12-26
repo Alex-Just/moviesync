@@ -57,6 +57,7 @@ export interface TargetRef {
   nativeKey: string;
   titleId?: string;
   filmId?: string;
+  showId?: string;
   slug?: string;
   url?: string;
 }

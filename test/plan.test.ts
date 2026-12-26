@@ -6,7 +6,7 @@ import {
   targetHasExpectedRating,
 } from "../src/plan.ts";
 import {
-  SITES,
+  FILM_SITES,
   SOURCE_PRIORITY,
   writeValue,
   type Site,
@@ -59,6 +59,7 @@ function snapshots(
     criticker: overrides.criticker ?? snap("criticker"),
     imdb: overrides.imdb ?? snap("imdb"),
     movielens: overrides.movielens ?? snap("movielens"),
+    myshows: overrides.myshows ?? snap("myshows"),
   };
 }
 
@@ -113,6 +114,7 @@ test("fills missing sites using priority source, sorted order and limit", async 
     criticker: 1,
     imdb: 0,
     movielens: 1,
+    myshows: 0,
   });
   assert.deepEqual(full.perSourcePlanned, {
     letterboxd: 3,
@@ -120,6 +122,7 @@ test("fills missing sites using priority source, sorted order and limit", async 
     criticker: 0,
     imdb: 0,
     movielens: 0,
+    myshows: 0,
   });
   assert.equal(full.complete, 0);
   assert.equal(full.differingComplete.length, 0);
@@ -141,6 +144,7 @@ test("fills missing sites using priority source, sorted order and limit", async 
     criticker: 1,
     imdb: 0,
     movielens: 1,
+    myshows: 0,
   });
   assert.deepEqual(limited.perSourcePlanned, {
     letterboxd: 3,
@@ -148,6 +152,7 @@ test("fills missing sites using priority source, sorted order and limit", async 
     criticker: 0,
     imdb: 0,
     movielens: 0,
+    myshows: 0,
   });
 });
 
@@ -406,7 +411,7 @@ test("priority option and site ordering are respected", async () => {
     imdb: snap("imdb", [row("imdb", "tt1", 6)]),
     criticker: snap("criticker", [row("criticker", "tt1", 9)]),
   });
-  assert.deepEqual(SOURCE_PRIORITY, SITES);
+  assert.deepEqual(SOURCE_PRIORITY, FILM_SITES);
   const plan = await planAdditions({
     snapshots: s,
     resolveTarget: async (t, f) => refFor(t, f),
@@ -449,7 +454,7 @@ function tvRow(
   };
 }
 
-test("plans TV only across Kinopoisk, Criticker and IMDb, never Letterboxd", async () => {
+test("plans TV across Kinopoisk, Criticker, IMDb and MyShows, never Letterboxd", async () => {
   const s = snapshots({
     criticker: snap("criticker", [
       tvRow("criticker", "ttShow", 9, { nativeKey: "/tv/show/" }),
@@ -465,25 +470,25 @@ test("plans TV only across Kinopoisk, Criticker and IMDb, never Letterboxd", asy
   });
   assert.deepEqual(
     calls.map((call) => call.target),
-    ["kinopoisk", "imdb"],
+    ["kinopoisk", "imdb", "myshows"],
   );
   assert.ok(calls.every((call) => call.film.kind === "tv"));
   assert.equal(calls[0]?.film.title, "Show ttShow");
   assert.deepEqual(
     plan.actions.map((a) => a.target),
-    ["kinopoisk", "imdb"],
+    ["kinopoisk", "imdb", "myshows"],
   );
   assert.deepEqual(
     plan.actions.map((a) => a.source),
-    ["criticker", "criticker"],
+    ["criticker", "criticker", "criticker"],
   );
   assert.deepEqual(
     plan.actions.map((a) => a.kind),
-    ["tv", "tv"],
+    ["tv", "tv", "tv"],
   );
   assert.deepEqual(
     plan.actions.map((a) => a.normalized),
-    [9, 9],
+    [9, 9, 9],
   );
   assert.equal(
     plan.actions.some((a) => a.target === "letterboxd"),
@@ -499,6 +504,7 @@ test("plans TV only across Kinopoisk, Criticker and IMDb, never Letterboxd", asy
     criticker: 0,
     imdb: 1,
     movielens: 0,
+    myshows: 1,
   });
 });
 
@@ -507,6 +513,7 @@ test("TV completeness and differing ratings are tracked separately from films", 
     kinopoisk: snap("kinopoisk", [tvRow("kinopoisk", "ttShow", 10)]),
     criticker: snap("criticker", [tvRow("criticker", "ttShow", 8)]),
     imdb: snap("imdb", [tvRow("imdb", "ttShow", 10)]),
+    myshows: snap("myshows", [tvRow("myshows", "ttShow", 10)]),
   });
   let called = 0;
   const plan = await planAdditions({
@@ -528,6 +535,7 @@ test("TV completeness and differing ratings are tracked separately from films", 
     kinopoisk: 10,
     criticker: 8,
     imdb: 10,
+    myshows: 10,
   });
 });
 
@@ -537,6 +545,7 @@ test("TV target with a native rating row is counted as already rated", async () 
       tvRow("criticker", "ttShow", 8, { nativeKey: "/tv/show/" }),
     ]),
     imdb: snap("imdb", [tvRow("imdb", "ttShow", 8)]),
+    myshows: snap("myshows", [tvRow("myshows", "ttShow", 8)]),
     kinopoisk: snap("kinopoisk", [
       {
         site: "kinopoisk",
@@ -663,11 +672,57 @@ test("MovieLens never participates in TV planning", async () => {
       return refFor(target, film);
     },
   });
-  assert.deepEqual(calls, ["criticker", "imdb"]);
+  assert.deepEqual(calls, ["criticker", "imdb", "myshows"]);
   assert.deepEqual(
     plan.actions.map((a) => a.target),
-    ["criticker", "imdb"],
+    ["criticker", "imdb", "myshows"],
   );
   assert.equal(plan.perTargetPlanned.movielens, 0);
+  assert.equal(plan.perTargetPlanned.myshows, 1);
   assert.equal(plan.tvConsidered, 1);
+});
+
+test("MyShows is a TV-only target and TV source with lowest priority", async () => {
+  const fromMyShows = await planAdditions({
+    snapshots: snapshots({
+      myshows: snap("myshows", [tvRow("myshows", "ttShow", 8)]),
+    }),
+    resolveTarget: async (t, f) => refFor(t, f),
+  });
+  assert.deepEqual(
+    fromMyShows.actions.map((a) => a.target),
+    ["kinopoisk", "criticker", "imdb"],
+  );
+  assert.ok(fromMyShows.actions.every((a) => a.source === "myshows"));
+  assert.ok(fromMyShows.actions.every((a) => a.kind === "tv"));
+  assert.equal(fromMyShows.filmsConsidered, 0);
+  assert.equal(fromMyShows.tvConsidered, 1);
+
+  const preferImdb = await planAdditions({
+    snapshots: snapshots({
+      imdb: snap("imdb", [tvRow("imdb", "ttShow", 10)]),
+      myshows: snap("myshows", [tvRow("myshows", "ttShow", 8)]),
+    }),
+    resolveTarget: async (t, f) => refFor(t, f),
+  });
+  assert.deepEqual(
+    preferImdb.actions.map((a) => a.target),
+    ["kinopoisk", "criticker"],
+  );
+  assert.ok(preferImdb.actions.every((a) => a.source === "imdb"));
+  assert.ok(preferImdb.actions.every((a) => a.normalized === 10));
+
+  const missingOnMyShows = await planAdditions({
+    snapshots: snapshots({
+      kinopoisk: snap("kinopoisk", [tvRow("kinopoisk", "ttShow", 8)]),
+      criticker: snap("criticker", [tvRow("criticker", "ttShow", 8)]),
+      imdb: snap("imdb", [tvRow("imdb", "ttShow", 8)]),
+    }),
+    resolveTarget: async (t, f) => refFor(t, f),
+  });
+  assert.deepEqual(
+    missingOnMyShows.actions.map((a) => [a.target, a.source, a.targetValue]),
+    [["myshows", "kinopoisk", 4]],
+  );
+  assert.equal(missingOnMyShows.actions[0]?.kind, "tv");
 });

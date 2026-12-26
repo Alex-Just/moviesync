@@ -30,7 +30,8 @@ function freshDb(): string {
 }
 
 function normalizeForFake(site: Site, value: number): number {
-  if (site === "letterboxd") return Math.round(value * 2);
+  if (site === "letterboxd" || site === "movielens" || site === "myshows")
+    return Math.round(value * 2);
   if (site === "criticker")
     return Math.min(10, Math.max(1, Math.round(value / 10)));
   return value;
@@ -87,6 +88,7 @@ function planOf(actions: AddAction[]): PlanResult {
       criticker: 0,
       imdb: 0,
       movielens: 0,
+      myshows: 0,
     },
     perSourcePlanned: {
       letterboxd: 0,
@@ -94,6 +96,7 @@ function planOf(actions: AddAction[]): PlanResult {
       criticker: 0,
       imdb: 0,
       movielens: 0,
+      myshows: 0,
     },
     conflicts: [],
     unresolved: [],
@@ -549,5 +552,27 @@ test("refresh read failure blocks all writes for that site and leaves other site
   assert.match(result.errors[0] ?? "", /Refresh failed for Kinopoisk/);
   const statuses = dbActions(dbPath).map((r) => r.status);
   assert.deepEqual(statuses, ["skipped", "skipped", "verified"]);
+  store.close();
+});
+
+test("MyShows rounded whole-star write verifies at its rounded normalized level", async () => {
+  const roundedAction: AddAction = {
+    ...action("myshows", "ttShow", 7),
+    kind: "tv",
+    title: "A Show",
+    source: "imdb",
+  };
+  const { dbPath, store, runId, bySite, opts } = setup([roundedAction]);
+  const result = await applyPlan(opts, planOf([roundedAction]), runId);
+  assert.equal(roundedAction.targetValue, 4);
+  assert.equal(bySite.myshows.writes.length, 1);
+  assert.equal(bySite.myshows.writes[0]?.value, 4);
+  assert.equal(result.applied, 1);
+  assert.equal(result.verified, 1);
+  assert.equal(result.unverified, 0);
+  assert.deepEqual(
+    dbActions(dbPath).map((row) => row.status),
+    ["verified"],
+  );
   store.close();
 });

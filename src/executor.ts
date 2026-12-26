@@ -2,7 +2,12 @@ import type { ChromeSession } from "./browser.ts";
 import type { Config } from "./config.ts";
 import { SiteError, type SiteErrorKind } from "./errors.ts";
 import { isTargetRated, targetHasExpectedRating } from "./plan.ts";
-import { SITES, SITE_LABELS, type Site } from "./scales.ts";
+import {
+  expectedNormalizedAfterWrite,
+  SITES,
+  SITE_LABELS,
+  type Site,
+} from "./scales.ts";
 import type { StateStore } from "./state.ts";
 import type {
   AddAction,
@@ -279,7 +284,7 @@ export async function applyPlan(
           const check = targetHasExpectedRating(
             fresh,
             action.targetRef,
-            action.normalized,
+            expectedNormalizedAfterWrite(action.target, action.normalized),
           );
           if (check.matches) {
             opts.store.updateAction(actionId, "verified");
