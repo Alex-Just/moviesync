@@ -17,6 +17,7 @@ export interface AppPaths {
   home: string;
   profileDir: string;
   dbPath: string;
+  recsDbPath: string;
   lockPath: string;
   runtimePath: string;
   chromeLogPath: string;
@@ -115,6 +116,7 @@ export function resolvePaths(
     home,
     profileDir: path.join(home, "chrome-profile"),
     dbPath: path.join(home, "state.sqlite3"),
+    recsDbPath: path.join(home, "recs.sqlite3"),
     lockPath: path.join(home, "sync.lock"),
     runtimePath: path.join(home, "chrome.json"),
     chromeLogPath: path.join(home, "chrome.log"),

@@ -98,6 +98,7 @@ test("resolvePaths derives data paths and honors overrides", () => {
   assert.equal(paths.home, home);
   assert.equal(paths.profileDir, path.join(home, "chrome-profile"));
   assert.equal(paths.dbPath, path.join(home, "state.sqlite3"));
+  assert.equal(paths.recsDbPath, path.join(home, "recs.sqlite3"));
   assert.equal(paths.lockPath, path.join(home, "sync.lock"));
   assert.equal(paths.runtimePath, path.join(home, "chrome.json"));
   assert.equal(paths.chromeLogPath, path.join(home, "chrome.log"));

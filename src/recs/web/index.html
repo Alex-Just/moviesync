@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Local movie and TV recommendations ranked from your real ratings across six sites.">
+  <title>Moviesync Recs</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+            <rect x="2.5" y="5.5" width="27" height="21" rx="5.5" stroke="currentColor" stroke-width="2"/>
+            <path d="M13 11.2v9.6l8-4.8-8-4.8Z" fill="currentColor"/>
+            <circle cx="7.5" cy="9.5" r="1.2" fill="currentColor"/>
+            <circle cx="24.5" cy="9.5" r="1.2" fill="currentColor"/>
+            <circle cx="7.5" cy="22.5" r="1.2" fill="currentColor"/>
+            <circle cx="24.5" cy="22.5" r="1.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">Moviesync</span>
+          <span class="brand-sub">Recommendations</span>
+        </div>
+      </div>
+
+      <nav class="tabs" aria-label="Views">
+        <button class="tab is-active" id="tab-picks" data-view="picks" type="button" aria-current="page">Picks</button>
+        <button class="tab" id="tab-skipped" data-view="skipped" type="button">Skipped <span id="tab-skipped-count" class="tab-count" hidden>0</span></button>
+        <button class="tab" id="tab-profile" data-view="profile" type="button">Profile</button>
+      </nav>
+
+      <div class="topbar-meta">
+        <span id="refresh-stamp" class="refresh-stamp">Loading…</span>
+        <button id="reload-button" class="icon-button" type="button" title="Reload data from disk" aria-label="Reload data from disk">↻</button>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <section id="view-picks" class="view" aria-labelledby="picks-title">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">Your next watch</p>
+            <h1 id="picks-title">What to watch next</h1>
+            <p class="hero-sub">Ranked from your real ratings across Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens and MyShows — only titles you have not rated yet.</p>
+          </div>
+          <dl class="hero-stats" id="hero-stats">
+            <div><dt>Picks</dt><dd id="stat-picks">—</dd></div>
+            <div><dt>Rated titles</dt><dd id="stat-rated">—</dd></div>
+            <div><dt>Last refresh</dt><dd id="stat-refreshed">—</dd></div>
+          </dl>
+        </div>
+
+        <form id="filters" class="filters" aria-label="Recommendation filters" autocomplete="off">
+          <div class="filters-primary">
+            <div class="field field-search">
+              <label for="filter-q">Search</label>
+              <div class="input-wrap">
+                <span class="input-icon" aria-hidden="true">⌕</span>
+                <input id="filter-q" name="q" type="search" placeholder="Title, original title…" maxlength="200">
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label" id="type-label">Type</span>
+              <div class="segmented" role="group" aria-labelledby="type-label">
+                <button type="button" class="seg-btn is-active" data-type="" aria-pressed="true">All</button>
+                <button type="button" class="seg-btn" data-type="film" aria-pressed="false">Films</button>
+                <button type="button" class="seg-btn" data-type="tv" aria-pressed="false">TV</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="filter-sort">Sort</label>
+              <select id="filter-sort" name="sort">
+                <option value="score">Best match</option>
+                <option value="year_desc">Newest first</option>
+                <option value="year_asc">Oldest first</option>
+                <option value="community">Community rating</option>
+                <option value="sources">Most sources</option>
+                <option value="title">Title A–Z</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="filters-secondary">
+            <div class="field field-year">
+              <label for="filter-year-from">Year from</label>
+              <input id="filter-year-from" name="yearFrom" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+            </div>
+            <div class="field field-year">
+              <label for="filter-year-to">Year to</label>
+              <input id="filter-year-to" name="yearTo" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+            </div>
+            <div class="field">
+              <label for="filter-decade">Decade</label>
+              <select id="filter-decade" name="decade">
+                <option value="">Any decade</option>
+              </select>
+            </div>
+            <div class="field field-genres">
+              <div class="field-label-row">
+                <span class="field-label" id="genres-label">Genres</span>
+                <div class="mini-mode" role="group" aria-label="Genre match mode">
+                  <button type="button" class="mode-btn is-active" data-genre-mode="any" aria-pressed="true" title="Match any selected genre">Any</button>
+                  <button type="button" class="mode-btn" data-genre-mode="all" aria-pressed="false" title="Match every selected genre">All</button>
+                </div>
+              </div>
+              <div class="multi-select" id="filter-genres">
+                <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="genres-label">
+                  <span class="multi-value">Any genre</span><span class="multi-caret" aria-hidden="true">▾</span>
+                </button>
+                <div class="multi-panel" hidden></div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="filter-min-sources">Min sources</label>
+              <select id="filter-min-sources" name="minSources">
+                <option value="">Any</option>
+                <option value="1">1+</option>
+                <option value="2">2+</option>
+                <option value="3">3+</option>
+                <option value="4">4+</option>
+                <option value="5">5+</option>
+                <option value="6">6</option>
+              </select>
+            </div>
+            <div class="field field-score">
+              <label for="filter-min-score">Min score</label>
+              <input id="filter-min-score" name="minScore" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="0.0">
+            </div>
+            <div class="field field-score">
+              <label for="filter-max-score">Max score</label>
+              <input id="filter-max-score" name="maxScore" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="10.0">
+            </div>
+          </div>
+
+          <div class="filters-sources">
+            <div class="sources-head">
+              <span class="field-label" id="sources-label">Recommended by</span>
+              <div class="source-mode" role="group" aria-label="Source match mode">
+                <button type="button" class="mode-btn is-active" data-source-mode="any" aria-pressed="true" title="Match any selected site">Any</button>
+                <button type="button" class="mode-btn" data-source-mode="all" aria-pressed="false" title="Match every selected site">All</button>
+              </div>
+            </div>
+            <div class="source-chips" role="group" aria-labelledby="sources-label">
+              <button type="button" class="source-chip" data-source="movielens" aria-pressed="false"><span class="dot dot-ml"></span>MovieLens</button>
+              <button type="button" class="source-chip" data-source="criticker" aria-pressed="false"><span class="dot dot-cr"></span>Criticker</button>
+              <button type="button" class="source-chip" data-source="kinopoisk" aria-pressed="false"><span class="dot dot-kp"></span>Kinopoisk</button>
+              <button type="button" class="source-chip" data-source="imdb" aria-pressed="false"><span class="dot dot-imdb"></span>IMDb</button>
+              <button type="button" class="source-chip" data-source="myshows" aria-pressed="false"><span class="dot dot-ms"></span>MyShows</button>
+              <button type="button" class="source-chip" data-source="letterboxd" aria-pressed="false"><span class="dot dot-lb"></span>Letterboxd</button>
+            </div>
+            <button type="button" id="reset-filters" class="reset-btn" hidden>Reset filters</button>
+          </div>
+
+          <details id="advanced-filters" class="filters-more">
+            <summary class="more-summary">
+              <span class="more-title">More filters</span>
+              <span id="advanced-count" class="filter-count" hidden>0</span>
+              <span class="more-hint">Exact year, exclusions, countries, site ratings, votes</span>
+              <span class="more-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="advanced-grid">
+              <div class="field">
+                <label for="filter-year">Exact year</label>
+                <input id="filter-year" name="year" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+              </div>
+              <div class="field">
+                <span class="field-label" id="exclude-genres-label">Exclude genres</span>
+                <div class="multi-select" id="filter-exclude-genres">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="exclude-genres-label">
+                    <span class="multi-value">Exclude none</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label" id="countries-label">Country</span>
+                <div class="multi-select" id="filter-countries" data-note="Production countries come from Kinopoisk recommendation cards.">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="countries-label">
+                    <span class="multi-value">Any country</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label" id="exclude-countries-label">Exclude countries</span>
+                <div class="multi-select" id="filter-exclude-countries" data-note="Production countries come from Kinopoisk recommendation cards.">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="exclude-countries-label">
+                    <span class="multi-value">Exclude none</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">IMDb rating</span>
+                <div class="range-inputs">
+                  <input id="filter-imdb-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum IMDb rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-imdb-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum IMDb rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Kinopoisk rating</span>
+                <div class="range-inputs">
+                  <input id="filter-kp-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum Kinopoisk rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-kp-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum Kinopoisk rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Criticker PSI</span>
+                <div class="range-inputs">
+                  <input id="filter-psi-min" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Min" aria-label="Minimum Criticker PSI">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-psi-max" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Max" aria-label="Maximum Criticker PSI">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">MovieLens avg (0–5)</span>
+                <div class="range-inputs">
+                  <input id="filter-ml-min" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="Min" aria-label="Minimum MovieLens average rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-ml-max" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="Max" aria-label="Maximum MovieLens average rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">MyShows match %</span>
+                <div class="range-inputs">
+                  <input id="filter-ms-min" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Min" aria-label="Minimum MyShows match percent">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-ms-max" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Max" aria-label="Maximum MyShows match percent">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Community score</span>
+                <div class="range-inputs">
+                  <input id="filter-quality-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum community score">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-quality-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum community score">
+                </div>
+              </div>
+              <div class="field field-votes">
+                <span class="field-label">Minimum votes</span>
+                <div class="votes-inputs">
+                  <select id="filter-votes-source" aria-label="Votes source">
+                    <option value="any">Any source</option>
+                    <option value="imdb">IMDb votes</option>
+                    <option value="movielens">MovieLens ratings</option>
+                    <option value="myshows">MyShows votes</option>
+                  </select>
+                  <input id="filter-min-votes" type="number" inputmode="numeric" min="0" max="1000000000" step="1" placeholder="Min" aria-label="Minimum votes">
+                </div>
+              </div>
+            </div>
+          </details>
+        </form>
+
+        <div class="results-bar">
+          <div id="result-summary" class="result-summary" aria-live="polite">Loading recommendations…</div>
+          <label class="inline-field">Per page
+            <select id="filter-limit">
+              <option value="24">24</option>
+              <option value="48">48</option>
+              <option value="96">96</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="error-banner" class="banner banner-error" role="alert" hidden>
+          <span id="error-text"></span>
+          <button type="button" id="retry-button" class="banner-action">Retry</button>
+        </div>
+
+        <div id="cards" class="cards" aria-live="polite" aria-busy="true"></div>
+
+        <div id="empty-state" class="empty-state" hidden>
+          <div class="empty-icon" aria-hidden="true">◌</div>
+          <h2 id="empty-title">No picks here yet</h2>
+          <p id="empty-text"></p>
+          <div id="empty-actions" class="empty-actions"></div>
+        </div>
+
+        <nav id="pagination" class="pagination" aria-label="Pagination" hidden></nav>
+      </section>
+
+      <section id="view-skipped" class="view" aria-labelledby="skipped-title" hidden>
+        <div class="hero hero-compact">
+          <div class="hero-copy">
+            <p class="eyebrow">Hidden locally</p>
+            <h1 id="skipped-title">Skipped titles</h1>
+            <p class="hero-sub">Titles you skip are hidden from every Picks view on this device only. Your ratings on the six sites are untouched — restore a title to bring it back.</p>
+          </div>
+        </div>
+        <div class="results-bar">
+          <div id="skipped-summary" class="result-summary" aria-live="polite">Loading skipped titles…</div>
+        </div>
+        <div id="skipped-error" class="banner banner-error" role="alert" hidden>
+          <span id="skipped-error-text"></span>
+          <button type="button" id="skipped-retry-button" class="banner-action">Retry</button>
+        </div>
+        <div id="skipped-cards" class="cards" aria-live="polite" aria-busy="true"></div>
+        <div id="skipped-empty" class="empty-state" hidden>
+          <div class="empty-icon" aria-hidden="true">◌</div>
+          <h2>Nothing skipped</h2>
+          <p>Use Skip on a card or in a title's detail dialog to hide it from every Picks view on this device. Your ratings stay untouched.</p>
+          <div class="empty-actions">
+            <button type="button" id="skipped-back-button" class="btn btn-primary">Back to picks</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-profile" class="view" aria-labelledby="profile-title" hidden>
+        <div class="hero hero-compact">
+          <div class="hero-copy">
+            <p class="eyebrow">History &amp; sources</p>
+            <h1 id="profile-title">Your taste profile</h1>
+            <p class="hero-sub">A snapshot of your consolidated ratings, the history affinity used when ranking picks, and the health of each data source.</p>
+          </div>
+        </div>
+        <div id="profile-error" class="banner banner-error" role="alert" hidden>
+          <span id="profile-error-text"></span>
+          <button type="button" id="profile-retry-button" class="banner-action">Retry</button>
+        </div>
+        <div id="profile-content" class="profile-content" aria-live="polite">
+          <div id="profile-stats" class="profile-stats"></div>
+          <div class="profile-grid">
+            <article class="panel">
+              <h2>Ratings by site</h2>
+              <div id="profile-sites" class="stat-rows"></div>
+            </article>
+            <article class="panel">
+              <h2>Film vs TV</h2>
+              <div id="profile-kinds" class="kind-split"></div>
+            </article>
+            <article class="panel panel-wide">
+              <h2>Rating distribution</h2>
+              <p class="panel-note">Number of titles at each averaged score (1–10).</p>
+              <div id="profile-distribution" class="bar-chart"></div>
+            </article>
+            <article class="panel panel-wide">
+              <h2>By decade</h2>
+              <p class="panel-note">Average rating and number of rated titles per decade.</p>
+              <div id="profile-decades" class="bar-chart bar-chart-decades"></div>
+            </article>
+            <article class="panel panel-wide">
+              <h2>Sources &amp; refresh status</h2>
+              <p class="panel-note" id="profile-refresh-note"></p>
+              <div id="profile-statuses" class="status-list"></div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Local-only server on 127.0.0.1</span>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <span>Generated from your six site profiles, read-only</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" class="toast-action" type="button" hidden></button>
+  </div>
+
+  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">
+    <div class="detail-frame">
+      <button id="detail-close" class="detail-close" type="button" aria-label="Close details">×</button>
+      <div id="detail-body" class="detail-body"></div>
+    </div>
+  </dialog>
+</body>
+</html>
