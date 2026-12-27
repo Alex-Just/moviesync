@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { justwatchSearchUrl } from "./links.ts";
 import { buildHistoryProfile } from "./score.ts";
 import {
   REC_SITE_BITS,
@@ -1014,6 +1015,7 @@ export class RecsStore {
     if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
     const runtime = optionalNumber(row.runtime);
     if (runtime !== undefined) meta.runtime = runtime;
+    meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
     return meta;
   }
 
@@ -1035,6 +1037,7 @@ export class RecsStore {
     if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
     const runtime = optionalNumber(row.runtime);
     if (runtime !== undefined) meta.runtime = runtime;
+    meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
     const signals = parseJson<RecSignals>(row.signals, {});
     const countries = (signals.kp?.countries ?? []).filter(
       (country): country is string =>

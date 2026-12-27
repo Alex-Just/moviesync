@@ -1794,6 +1794,18 @@ input[type="number"] {
   color: var(--accent-strong);
 }
 
+.detail-link-watch {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.detail-link-watch:hover {
+  border-color: var(--accent);
+  background: #332b1d;
+  color: #f7d7a4;
+}
+
 .detail-skip-btn:hover,
 .detail-skip-btn:focus-visible {
   border-color: #8a555b;
