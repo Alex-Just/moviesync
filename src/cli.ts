@@ -13,6 +13,9 @@ import {
 } from "./commands.ts";
 import { loadConfig, resolvePaths } from "./config.ts";
 import { InterruptedError, UsageError } from "./errors.ts";
+import { RecsStore } from "./recs/db.ts";
+import { runRecsRefresh } from "./recs/refresh.ts";
+import { startRecsServer, type RecsServerHandle } from "./recs/server.ts";
 import type { Site } from "./scales.ts";
 import { createCritickerAdapter } from "./sites/criticker.ts";
 import { createImdbAdapter } from "./sites/imdb.ts";
@@ -23,10 +26,13 @@ import { createMyshowsAdapter } from "./sites/myshows.ts";
 import { StateStore } from "./state.ts";
 import type { SiteAdapter } from "./types.ts";
 
-export type CliCommand = "check" | "sync" | "login";
+export type CliCommand = "check" | "sync" | "login" | "recs";
+export type RecsAction = "refresh" | "serve";
 
 export interface CliArgs {
   command: CliCommand | null;
+  recsAction?: RecsAction;
+  port?: number;
   yes: boolean;
   limit?: number;
   verbose: boolean;
@@ -36,7 +42,8 @@ export interface CliArgs {
   help: boolean;
 }
 
-const COMMANDS = new Set(["check", "sync", "login"]);
+const COMMANDS = new Set(["check", "sync", "login", "recs"]);
+const RECS_ACTIONS = new Set(["refresh", "serve"]);
 
 export function usage(): string {
   return `Moviesync — fill missing film and TV ratings across Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens and MyShows.
@@ -45,14 +52,21 @@ Usage:
   moviesync login                 Open the app's Chrome window and wait until all six sites are logged in
   moviesync check [options]       Read-only: show what would be added
   moviesync sync [options]        Preview, confirm, then add missing ratings
+  moviesync recs refresh [options]  Read all six sites and rebuild local recommendations
+  moviesync recs serve [options]    Serve the local recommendations web app + JSON API (no Chrome needed)
+
+Recommendations:
+  recs refresh writes ratings, feed snapshots and ranked picks to ~/.moviesync/recs.sqlite3.
+  recs serve listens only on 127.0.0.1 (default http://127.0.0.1:4310/).
 
 Options:
   --yes               Apply sync without asking for confirmation
   --limit <n>         Apply at most n additions (check and sync)
-  --verbose           List every planned addition and differing title
+  --verbose           List every planned addition, or print the recs refresh report
   --config <path>     Config file path (default: config.json)
   --home <path>       Data directory (default: ~/.moviesync)
-  --existing          Use your already-open Chrome via the browse extension (no separate login)
+  --existing          Use your already-open Chrome via the browse extension (no separate login; check, sync and recs refresh)
+  --port <n>          Port for recs serve (default: 4310)
   -h, --help          Show this help`;
 }
 
@@ -64,6 +78,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     config?: string;
     home?: string;
     existing?: boolean;
+    port?: string;
     help?: boolean;
   };
   let positionals: string[];
@@ -78,6 +93,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
         config: { type: "string" },
         home: { type: "string" },
         existing: { type: "boolean", default: false },
+        port: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -90,20 +106,37 @@ export function parseCliArgs(argv: string[]): CliArgs {
   }
 
   const help = values.help === true;
-  if (positionals.length > 1) {
-    throw new UsageError(
-      `Unexpected argument(s): ${positionals.slice(1).join(" ")}`,
-    );
-  }
   const rawCommand = positionals[0];
   let command: CliCommand | null = null;
+  let recsAction: RecsAction | undefined;
   if (rawCommand !== undefined) {
     if (!COMMANDS.has(rawCommand))
       throw new UsageError(`Unknown command: ${rawCommand}`);
     command = rawCommand as CliCommand;
+    if (command === "recs") {
+      if (positionals.length > 2) {
+        throw new UsageError(
+          `Unexpected argument(s): ${positionals.slice(2).join(" ")}`,
+        );
+      }
+      const rawAction = positionals[1];
+      if (rawAction === undefined) {
+        if (!help) {
+          throw new UsageError("A recs action is required: refresh or serve");
+        }
+      } else if (!RECS_ACTIONS.has(rawAction)) {
+        throw new UsageError(`Unknown recs action: ${rawAction}`);
+      } else {
+        recsAction = rawAction as RecsAction;
+      }
+    } else if (positionals.length > 1) {
+      throw new UsageError(
+        `Unexpected argument(s): ${positionals.slice(1).join(" ")}`,
+      );
+    }
   }
   if (!help && command === null) {
-    throw new UsageError("A command is required: check, sync or login");
+    throw new UsageError("A command is required: check, sync, login or recs");
   }
 
   const yes = values.yes === true;
@@ -116,8 +149,42 @@ export function parseCliArgs(argv: string[]): CliArgs {
     if (!Number.isSafeInteger(limit))
       throw new UsageError("--limit is too large");
   }
+  let port: number | undefined;
+  if (values.port !== undefined) {
+    if (!/^\d+$/.test(values.port)) {
+      throw new UsageError("--port must be an integer between 1 and 65535");
+    }
+    port = Number(values.port);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+      throw new UsageError("--port must be an integer between 1 and 65535");
+    }
+  }
 
-  if (command === "sync") {
+  if (command === "recs") {
+    if (recsAction === "serve") {
+      if (
+        yes ||
+        limit !== undefined ||
+        verbose ||
+        values.existing === true ||
+        values.config !== undefined
+      ) {
+        throw new UsageError(
+          "--yes, --limit, --verbose, --existing and --config are not valid with recs serve",
+        );
+      }
+    } else if (recsAction === "refresh") {
+      if (yes || limit !== undefined || port !== undefined) {
+        throw new UsageError(
+          "--yes, --limit and --port are not valid with recs refresh",
+        );
+      }
+    } else if (port !== undefined) {
+      throw new UsageError("--port is only valid with recs serve");
+    }
+  } else if (port !== undefined) {
+    throw new UsageError("--port is only valid with recs serve");
+  } else if (command === "sync") {
     // --yes and --limit are intentionally allowed here (limit also works with check below).
   } else if (command === "check") {
     if (yes) throw new UsageError("--yes is only valid with sync");
@@ -138,10 +205,49 @@ export function parseCliArgs(argv: string[]): CliArgs {
     help,
     existing: values.existing === true,
   };
+  if (recsAction !== undefined) args.recsAction = recsAction;
+  if (port !== undefined) args.port = port;
   if (limit !== undefined) args.limit = limit;
   if (values.config !== undefined) args.config = values.config;
   if (values.home !== undefined) args.home = values.home;
   return args;
+}
+
+async function runRecsServe(port: number, home?: string): Promise<number> {
+  const paths = resolvePaths({ home });
+  const store = new RecsStore(paths.recsDbPath);
+  let handle: RecsServerHandle;
+  try {
+    handle = await startRecsServer({ store, port });
+  } catch (error) {
+    try {
+      store.close();
+    } catch {
+      // Preserve the startup error.
+    }
+    throw error;
+  }
+  console.log(`Moviesync recommendations: ${handle.url}`);
+  console.log(`Data: ${paths.recsDbPath}`);
+  console.log("Press Ctrl-C to stop.");
+  await new Promise<void>((resolve) => {
+    let stopping = false;
+    const stop = (): void => {
+      if (stopping) return;
+      stopping = true;
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      void handle.close().finally(() => resolve());
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+  });
+  try {
+    store.close();
+  } catch {
+    // Ignore close errors during shutdown.
+  }
+  return 0;
 }
 
 export async function main(
@@ -165,13 +271,33 @@ export async function main(
     console.error(usage());
     return 2;
   }
+  if (args.command === "recs" && args.recsAction === "serve") {
+    try {
+      return await runRecsServe(args.port ?? 4310, args.home);
+    } catch (error) {
+      console.error(
+        `Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
+  }
+  if (args.command === "recs" && args.recsAction === undefined) {
+    console.error(usage());
+    return 2;
+  }
 
   let session: ChromeSession | undefined;
   let store: StateStore | undefined;
+  let recsStore: RecsStore | undefined;
   let cleanedUp = false;
   const cleanup = async (): Promise<void> => {
     if (cleanedUp) return;
     cleanedUp = true;
+    try {
+      recsStore?.close();
+    } catch {
+      // Ignore close errors during cleanup.
+    }
     try {
       store?.close();
     } catch {
@@ -210,7 +336,8 @@ export async function main(
           home: paths.home,
           chromePath: paths.chromePath,
         });
-    store = new StateStore(paths.dbPath);
+    const stateStore = new StateStore(paths.dbPath);
+    store = stateStore;
 
     const adapters: Record<Site, SiteAdapter> = {
       letterboxd: createLetterboxdAdapter(),
@@ -224,7 +351,7 @@ export async function main(
     const ctx: CommandContext = {
       session,
       adapters,
-      store,
+      store: stateStore,
       config,
       paths,
       write: (line) => console.log(line),
@@ -269,12 +396,33 @@ export async function main(
       signal: abort.signal,
     };
 
-    const code =
-      args.command === "login"
-        ? await runLogin(ctx)
-        : args.command === "check"
-          ? await runCheck(ctx)
-          : await runSync(ctx);
+    let code: number;
+    if (args.command === "login") {
+      code = await runLogin(ctx);
+    } else if (args.command === "check") {
+      code = await runCheck(ctx);
+    } else if (args.command === "recs") {
+      const recs = new RecsStore(paths.recsDbPath);
+      recsStore = recs;
+      const report = await runRecsRefresh({
+        session,
+        recs,
+        state: stateStore,
+        adapters,
+        config,
+        onProgress: (line) => console.log(line),
+        signal: abort.signal,
+      });
+      if (args.verbose) console.log(JSON.stringify(report, null, 2));
+      console.log(
+        report.ok
+          ? "Recommendations refreshed."
+          : `Recommendations refreshed with ${report.failedTasks.length} failed task(s). Previous data was kept for failed tasks.`,
+      );
+      code = report.ok ? 0 : 1;
+    } else {
+      code = await runSync(ctx);
+    }
     return interrupted ? 130 : code;
   } catch (error) {
     if (error instanceof InterruptedError) {

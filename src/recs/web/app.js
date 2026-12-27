@@ -1,0 +1,1777 @@
+const SITE_META = {
+  movielens: { label: "MovieLens", short: "ML", dot: "dot-ml" },
+  criticker: { label: "Criticker", short: "CR", dot: "dot-cr" },
+  kinopoisk: { label: "Kinopoisk", short: "KP", dot: "dot-kp" },
+  imdb: { label: "IMDb", short: "IMDb", dot: "dot-imdb" },
+  myshows: { label: "MyShows", short: "MS", dot: "dot-ms" },
+  letterboxd: { label: "Letterboxd", short: "LB", dot: "dot-lb" },
+};
+
+const SORTS = [
+  "score",
+  "year_desc",
+  "year_asc",
+  "title",
+  "community",
+  "sources",
+];
+const SORT_LABELS = {
+  score: "best match",
+  year_desc: "newest first",
+  year_asc: "oldest first",
+  title: "title A–Z",
+  community: "community rating",
+  sources: "most sources",
+};
+
+const DEFAULT_STATE = {
+  view: "picks",
+  q: "",
+  type: "",
+  after: "",
+  before: "",
+  genre: "",
+  sources: [],
+  sourceMode: "any",
+  minSources: "",
+  minScore: "",
+  maxScore: "",
+  sort: "score",
+  page: 1,
+  limit: 24,
+};
+
+const reduceMotion = window.matchMedia(
+  "(prefers-reduced-motion: reduce)",
+).matches;
+
+const els = {
+  tabs: Array.from(document.querySelectorAll(".tab")),
+  picksView: document.getElementById("view-picks"),
+  profileView: document.getElementById("view-profile"),
+  refreshStamp: document.getElementById("refresh-stamp"),
+  reloadButton: document.getElementById("reload-button"),
+  statPicks: document.getElementById("stat-picks"),
+  statRated: document.getElementById("stat-rated"),
+  statRefreshed: document.getElementById("stat-refreshed"),
+  filtersForm: document.getElementById("filters"),
+  qInput: document.getElementById("filter-q"),
+  typeButtons: Array.from(document.querySelectorAll("[data-type]")),
+  sortSelect: document.getElementById("filter-sort"),
+  afterInput: document.getElementById("filter-after"),
+  beforeInput: document.getElementById("filter-before"),
+  genreSelect: document.getElementById("filter-genre"),
+  minSourcesSelect: document.getElementById("filter-min-sources"),
+  minScoreInput: document.getElementById("filter-min-score"),
+  maxScoreInput: document.getElementById("filter-max-score"),
+  sourceChips: Array.from(document.querySelectorAll(".source-chip")),
+  sourceModeButtons: Array.from(
+    document.querySelectorAll("[data-source-mode]"),
+  ),
+  resetButton: document.getElementById("reset-filters"),
+  limitSelect: document.getElementById("filter-limit"),
+  resultSummary: document.getElementById("result-summary"),
+  errorBanner: document.getElementById("error-banner"),
+  errorText: document.getElementById("error-text"),
+  retryButton: document.getElementById("retry-button"),
+  cards: document.getElementById("cards"),
+  emptyState: document.getElementById("empty-state"),
+  emptyTitle: document.getElementById("empty-title"),
+  emptyText: document.getElementById("empty-text"),
+  emptyActions: document.getElementById("empty-actions"),
+  pagination: document.getElementById("pagination"),
+  profileError: document.getElementById("profile-error"),
+  profileErrorText: document.getElementById("profile-error-text"),
+  profileRetryButton: document.getElementById("profile-retry-button"),
+  profileContent: document.getElementById("profile-content"),
+  profileStats: document.getElementById("profile-stats"),
+  profileSites: document.getElementById("profile-sites"),
+  profileKinds: document.getElementById("profile-kinds"),
+  profileDistribution: document.getElementById("profile-distribution"),
+  profileDecades: document.getElementById("profile-decades"),
+  profileStatuses: document.getElementById("profile-statuses"),
+  profileRefreshNote: document.getElementById("profile-refresh-note"),
+  detailDialog: document.getElementById("detail-dialog"),
+  detailBody: document.getElementById("detail-body"),
+  detailClose: document.getElementById("detail-close"),
+};
+
+let state = { ...DEFAULT_STATE, sources: [] };
+let meta = null;
+let currentPage = null;
+let activeRequest = 0;
+let searchTimer = 0;
+let lastTrigger = null;
+
+/* ---------- DOM helpers ---------- */
+
+function appendChildren(node, children) {
+  if (children === undefined || children === null || children === false) return;
+  if (Array.isArray(children)) {
+    for (const child of children) appendChildren(node, child);
+    return;
+  }
+  if (children instanceof Node) {
+    node.appendChild(children);
+    return;
+  }
+  node.appendChild(document.createTextNode(String(children)));
+}
+
+function h(tag, props, children) {
+  const node = document.createElement(tag);
+  if (props) {
+    for (const key of Object.keys(props)) {
+      const value = props[key];
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = String(value);
+      else if (key === "dataset") Object.assign(node.dataset, value);
+      else if (key === "events") {
+        for (const [eventName, handler] of Object.entries(value)) {
+          node.addEventListener(eventName, handler);
+        }
+      } else if (key === "attrs") {
+        for (const [attr, attrValue] of Object.entries(value)) {
+          if (
+            attrValue === undefined ||
+            attrValue === null ||
+            attrValue === false
+          )
+            continue;
+          node.setAttribute(attr, String(attrValue));
+        }
+      } else if (key === "style") {
+        for (const [prop, propValue] of Object.entries(value)) {
+          node.style.setProperty(prop, propValue);
+        }
+      } else if (key in node) {
+        node[key] = value;
+      } else {
+        node.setAttribute(key, String(value));
+      }
+    }
+  }
+  appendChildren(node, children);
+  return node;
+}
+
+function setChildren(node, ...children) {
+  node.replaceChildren();
+  appendChildren(node, children);
+}
+
+/* ---------- Formatting ---------- */
+
+function fmtScore(value, digits = 1) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toFixed(digits);
+}
+
+function fmtCompact(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "";
+  return new Intl.NumberFormat(undefined, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
+function fmtNumber(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat().format(value);
+}
+
+function toDate(iso) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function fmtDate(iso) {
+  const date = toDate(iso);
+  if (!date) return "Never";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
+function fmtDateTime(iso) {
+  const date = toDate(iso);
+  if (!date) return "—";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function fmtFullDateTime(iso) {
+  const date = toDate(iso);
+  if (!date) return "Never";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function kindLabel(kind) {
+  return kind === "tv" ? "TV series" : "Film";
+}
+
+function runtimeText(minutes) {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0)
+    return "";
+  const total = Math.round(minutes);
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  if (hours === 0) return `${mins}m`;
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+}
+
+function initialOf(title) {
+  const trimmed = (title ?? "").trim();
+  return trimmed ? Array.from(trimmed)[0].toUpperCase() : "?";
+}
+
+function posterTone(title) {
+  const text = title ?? "";
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+  }
+  return hash % 6;
+}
+
+function safeImageUrl(raw) {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeLinkUrl(raw) {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function errorMessage(error) {
+  return error instanceof Error && error.message
+    ? error.message
+    : String(error);
+}
+
+/* ---------- URL state ---------- */
+
+function validYear(raw) {
+  if (raw === null || raw === undefined) return undefined;
+  const text = String(raw).trim();
+  if (!/^\d{4}$/.test(text)) return undefined;
+  const year = Number(text);
+  return year >= 1800 && year <= 2200 ? year : undefined;
+}
+
+function validScore(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === "")
+    return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 10
+    ? value
+    : undefined;
+}
+
+function trimNumber(raw) {
+  return String(Number(raw));
+}
+
+function readStateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const next = { ...DEFAULT_STATE, sources: [] };
+  next.view = params.get("view") === "profile" ? "profile" : "picks";
+  next.q = (params.get("q") ?? "").trim().slice(0, 200);
+  const type = params.get("type");
+  if (type === "film" || type === "tv") next.type = type;
+  const after = validYear(params.get("after"));
+  if (after !== undefined) next.after = String(after);
+  const before = validYear(params.get("before"));
+  if (before !== undefined) next.before = String(before);
+  next.genre = (params.get("genre") ?? "").trim().slice(0, 60);
+  const sources = [];
+  for (const key of ["source", "sources"]) {
+    for (const raw of params.getAll(key)) {
+      for (const part of raw.split(",")) {
+        const site = part.trim().toLowerCase();
+        if (SITE_META[site] && !sources.includes(site)) sources.push(site);
+      }
+    }
+  }
+  next.sources = sources;
+  next.sourceMode = params.get("sourceMode") === "all" ? "all" : "any";
+  const minSources = params.get("minSources");
+  if (minSources !== null && /^[0-6]$/.test(minSources.trim()))
+    next.minSources = minSources.trim();
+  const minScore = validScore(params.get("minScore"));
+  if (minScore !== undefined) next.minScore = trimNumber(minScore);
+  const maxScore = validScore(params.get("maxScore"));
+  if (maxScore !== undefined) next.maxScore = trimNumber(maxScore);
+  const sort = params.get("sort");
+  if (sort && SORTS.includes(sort)) next.sort = sort;
+  const limit = Number(params.get("limit"));
+  if ([24, 48, 96].includes(limit)) next.limit = limit;
+  const page = Number(params.get("page"));
+  if (Number.isInteger(page) && page >= 1 && page <= 100000) next.page = page;
+  return next;
+}
+
+function stateToSearchParams() {
+  const params = new URLSearchParams();
+  if (state.view === "profile") params.set("view", "profile");
+  if (state.q) params.set("q", state.q);
+  if (state.type) params.set("type", state.type);
+  if (state.after) params.set("after", state.after);
+  if (state.before) params.set("before", state.before);
+  if (state.genre) params.set("genre", state.genre);
+  for (const site of state.sources) params.append("source", site);
+  if (state.sourceMode === "all") params.set("sourceMode", "all");
+  if (state.minSources) params.set("minSources", state.minSources);
+  if (state.minScore) params.set("minScore", state.minScore);
+  if (state.maxScore) params.set("maxScore", state.maxScore);
+  if (state.sort !== "score") params.set("sort", state.sort);
+  if (state.page > 1) params.set("page", String(state.page));
+  if (state.limit !== DEFAULT_STATE.limit)
+    params.set("limit", String(state.limit));
+  return params;
+}
+
+function syncUrl(mode = "push") {
+  const query = stateToSearchParams().toString();
+  const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  if (mode === "replace") window.history.replaceState({}, "", url);
+  else window.history.pushState({}, "", url);
+}
+
+function apiParamsFromState() {
+  const params = new URLSearchParams();
+  if (state.q) params.set("q", state.q);
+  if (state.type) params.set("type", state.type);
+  if (state.after) params.set("after", state.after);
+  if (state.before) params.set("before", state.before);
+  if (state.genre) params.set("genre", state.genre);
+  for (const site of state.sources) params.append("source", site);
+  if (state.sources.length > 0 && state.sourceMode === "all")
+    params.set("sourceMode", "all");
+  if (state.minSources) params.set("minSources", state.minSources);
+  if (state.minScore) params.set("minScore", state.minScore);
+  if (state.maxScore) params.set("maxScore", state.maxScore);
+  if (state.sort !== "score") params.set("sort", state.sort);
+  params.set("limit", String(state.limit));
+  params.set("offset", String((state.page - 1) * state.limit));
+  return params;
+}
+
+function hasActiveFilters() {
+  return Boolean(
+    state.q ||
+      state.type ||
+      state.after ||
+      state.before ||
+      state.genre ||
+      state.sources.length > 0 ||
+      state.minSources ||
+      state.minScore ||
+      state.maxScore ||
+      state.sort !== "score",
+  );
+}
+
+/* ---------- API ---------- */
+
+async function apiGet(path) {
+  let response;
+  try {
+    response = await fetch(path, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the local Moviesync server. Is it still running?",
+    );
+  }
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const message =
+      payload && typeof payload.error === "string"
+        ? payload.error
+        : `Request failed with HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return payload;
+}
+
+/* ---------- Controls ---------- */
+
+function readControls() {
+  state.q = els.qInput.value.trim();
+  const activeType = els.typeButtons.find((button) =>
+    button.classList.contains("is-active"),
+  );
+  state.type = activeType ? activeType.dataset.type : "";
+  state.sort = SORTS.includes(els.sortSelect.value)
+    ? els.sortSelect.value
+    : "score";
+  const after = validYear(els.afterInput.value);
+  state.after = after !== undefined ? String(after) : "";
+  const before = validYear(els.beforeInput.value);
+  state.before = before !== undefined ? String(before) : "";
+  const minScore = validScore(els.minScoreInput.value);
+  state.minScore = minScore !== undefined ? trimNumber(minScore) : "";
+  const maxScore = validScore(els.maxScoreInput.value);
+  state.maxScore = maxScore !== undefined ? trimNumber(maxScore) : "";
+  state.genre = els.genreSelect.value;
+  state.minSources = /^[0-6]$/.test(els.minSourcesSelect.value)
+    ? els.minSourcesSelect.value
+    : "";
+  state.sources = els.sourceChips
+    .filter((button) => button.classList.contains("is-active"))
+    .map((button) => button.dataset.source);
+  const activeMode = els.sourceModeButtons.find((button) =>
+    button.classList.contains("is-active"),
+  );
+  state.sourceMode = activeMode ? activeMode.dataset.sourceMode : "any";
+}
+
+function syncControls() {
+  els.qInput.value = state.q;
+  els.typeButtons.forEach((button) => {
+    const active = button.dataset.type === state.type;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  els.sortSelect.value = state.sort;
+  els.afterInput.value = state.after;
+  els.beforeInput.value = state.before;
+  els.minSourcesSelect.value = state.minSources;
+  els.minScoreInput.value = state.minScore;
+  els.maxScoreInput.value = state.maxScore;
+  // If a genre from the URL is not in the select yet, keep it as a temporary option.
+  if (
+    state.genre &&
+    !Array.from(els.genreSelect.options).some(
+      (option) => option.value === state.genre,
+    )
+  ) {
+    els.genreSelect.appendChild(
+      h("option", {
+        attrs: { value: state.genre },
+        text: `${state.genre} (0)`,
+      }),
+    );
+  }
+  els.genreSelect.value = state.genre;
+  els.sourceChips.forEach((button) => {
+    const active = state.sources.includes(button.dataset.source);
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  els.sourceModeButtons.forEach((button) => {
+    const active = button.dataset.sourceMode === state.sourceMode;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  els.limitSelect.value = String(state.limit);
+  els.resetButton.hidden = !hasActiveFilters();
+}
+
+function applyControls(mode = "push") {
+  window.clearTimeout(searchTimer);
+  readControls();
+  commitStateChange(mode);
+}
+
+/** Apply a discrete state change already made in JS (without re-reading DOM). */
+function commitStateChange(mode = "push") {
+  window.clearTimeout(searchTimer);
+  state.page = 1;
+  syncControls();
+  syncUrl(mode);
+  hideError();
+  loadRecommendations();
+}
+
+function resetFilters() {
+  state = {
+    ...DEFAULT_STATE,
+    view: state.view,
+    limit: state.limit,
+    sources: [],
+  };
+  window.clearTimeout(searchTimer);
+  syncControls();
+  syncUrl("push");
+  hideError();
+  loadRecommendations();
+}
+
+function goToPage(page) {
+  if (!Number.isInteger(page) || page < 1) return;
+  state.page = page;
+  syncUrl("push");
+  loadRecommendations();
+  const bar = document.querySelector(".results-bar");
+  if (bar) {
+    bar.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  }
+}
+
+/* ---------- Meta / header ---------- */
+
+async function loadMeta() {
+  meta = await apiGet("/api/meta");
+  renderMeta();
+}
+
+function renderMeta() {
+  if (!meta) return;
+  els.statPicks.textContent = fmtNumber(meta.totalRecommendations ?? 0);
+  els.statRated.textContent = fmtNumber(meta.totalTitles ?? 0);
+  els.statRefreshed.textContent = meta.lastRefreshAt
+    ? fmtDate(meta.lastRefreshAt)
+    : "Never";
+  const failed = (meta.sourceStatuses ?? []).filter(
+    (status) => !status.ok,
+  ).length;
+  if (meta.lastRefreshAt) {
+    els.refreshStamp.textContent = `Updated ${fmtDateTime(meta.lastRefreshAt)}${failed > 0 ? ` · ${failed} issue${failed === 1 ? "" : "s"}` : ""}`;
+    els.refreshStamp.title = `Last refresh: ${fmtFullDateTime(meta.lastRefreshAt)}`;
+  } else {
+    els.refreshStamp.textContent = "Not refreshed yet";
+    els.refreshStamp.title =
+      "Run moviesync recs refresh to build your recommendations";
+  }
+  els.refreshStamp.classList.toggle("has-failures", failed > 0);
+
+  const current = state.genre;
+  const genres = Array.isArray(meta.genres) ? meta.genres : [];
+  const first = h("option", { attrs: { value: "" }, text: "Any genre" });
+  els.genreSelect.replaceChildren(first);
+  for (const genre of genres) {
+    els.genreSelect.appendChild(
+      h("option", {
+        attrs: { value: genre.name },
+        text: `${genre.name} (${genre.count})`,
+      }),
+    );
+  }
+  if (current && !genres.some((genre) => genre.name === current)) {
+    els.genreSelect.appendChild(
+      h("option", { attrs: { value: current }, text: `${current} (0)` }),
+    );
+  }
+  els.genreSelect.value = current;
+  if (els.genreSelect.value !== current) els.genreSelect.value = "";
+}
+
+/* ---------- Recommendations ---------- */
+
+function renderSkeletons(count = 12) {
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < count; i += 1) {
+    fragment.appendChild(
+      h("div", { class: "skeleton-card", attrs: { "aria-hidden": "true" } }, [
+        h("div", { class: "skeleton skeleton-poster" }),
+        h("div", { class: "skeleton-body" }, [
+          h("div", { class: "skeleton skeleton-line w-70" }),
+          h("div", { class: "skeleton skeleton-line w-45" }),
+        ]),
+      ]),
+    );
+  }
+  els.cards.replaceChildren(fragment);
+}
+
+function signalEntries(rec) {
+  const signals = rec.signals || {};
+  const entries = [];
+  if (signals.ml) {
+    entries.push({
+      key: "ml",
+      text: `ML ${fmtScore(signals.ml.blend)}`,
+      title: `MovieLens predicted match ${fmtScore(signals.ml.blend)} / 10`,
+    });
+  }
+  if (signals.cr) {
+    entries.push({
+      key: "cr",
+      text: `CR ${Math.round(signals.cr.psi)}`,
+      title: `Criticker PSI ${signals.cr.psi} / 100`,
+    });
+  }
+  if (signals.kp) {
+    entries.push({
+      key: "kp",
+      text: `KP #${signals.kp.rank}`,
+      title: `Kinopoisk recommendations #${signals.kp.rank}`,
+    });
+  }
+  if (signals.imdb) {
+    entries.push({
+      key: "imdb",
+      text: `IMDb #${signals.imdb.rank}`,
+      title: `IMDb Top Picks #${signals.imdb.rank}`,
+    });
+  }
+  if (signals.ms) {
+    entries.push({
+      key: "ms",
+      text: `MS ${Math.round(signals.ms.percent)}%`,
+      title: `MyShows match ${Math.round(signals.ms.percent)}%`,
+    });
+  }
+  if (signals.lb) {
+    const hits = Array.isArray(signals.lb.hits) ? signals.lb.hits.length : 0;
+    entries.push({
+      key: "lb",
+      text: `LB ×${hits}`,
+      title: `Letterboxd Similar Films score ${fmtScore(signals.lb.score, 2)} from ${hits} favorite${hits === 1 ? "" : "s"}`,
+    });
+  }
+  return entries;
+}
+
+function posterNode(title, className) {
+  const wrap = h("div", { class: className }, [
+    h(
+      "div",
+      {
+        class: `poster-fallback tone-${posterTone(title.title)}`,
+        attrs: { "aria-hidden": "true" },
+      },
+      [
+        h("span", { text: initialOf(title.title) }),
+        h("small", {
+          text: title.year ? String(title.year) : kindLabel(title.kind),
+        }),
+      ],
+    ),
+  ]);
+  const imageUrl = safeImageUrl(title.posterUrl);
+  if (imageUrl) {
+    const img = h("img", {
+      attrs: {
+        src: imageUrl,
+        alt: "",
+        loading: "lazy",
+        decoding: "async",
+        referrerpolicy: "no-referrer",
+      },
+    });
+    img.addEventListener("error", () => img.remove());
+    wrap.appendChild(img);
+  }
+  return wrap;
+}
+
+function renderCard(rec) {
+  const title = rec.title;
+  const card = h(
+    "article",
+    {
+      class: "card",
+      attrs: {
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${title.title}${title.year ? ` (${title.year})` : ""} — match score ${fmtScore(rec.score)} out of 10. Open details.`,
+      },
+      events: {
+        click: () => openDetail(title.id, card),
+        keydown: (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openDetail(title.id, card);
+          }
+        },
+      },
+    },
+    [
+      posterNode(title, "card-poster"),
+      h("div", { class: "card-body" }, [
+        h("h3", {
+          class: "card-title",
+          text: title.title,
+          attrs: { title: title.title },
+        }),
+        h("p", {
+          class: "card-meta",
+          text: `${title.year ?? "Year n/a"} · ${kindLabel(title.kind)}`,
+        }),
+        (title.genres ?? []).length > 0
+          ? h(
+              "div",
+              { class: "card-genres" },
+              (title.genres ?? [])
+                .slice(0, 2)
+                .map((genre) =>
+                  h("span", { class: "genre-chip", text: genre }),
+                ),
+            )
+          : null,
+        h(
+          "div",
+          { class: "card-sources" },
+          signalEntries(rec).map((entry) =>
+            h("span", {
+              class: `sig-pill sig-${entry.key}`,
+              text: entry.text,
+              attrs: { title: entry.title },
+            }),
+          ),
+        ),
+      ]),
+    ],
+  );
+  const score = h(
+    "span",
+    { class: "score-badge", attrs: { title: "Match score out of 10" } },
+    [fmtScore(rec.score), h("small", { text: "/10" })],
+  );
+  card.firstChild.appendChild(score);
+  card.firstChild.appendChild(
+    h("span", {
+      class: "source-count",
+      text: `${rec.sourceCount} ${rec.sourceCount === 1 ? "source" : "sources"}`,
+    }),
+  );
+  return card;
+}
+
+function setSummary(data) {
+  const start = data.total === 0 ? 0 : data.offset + 1;
+  const end = data.offset + data.items.length;
+  const summary =
+    data.total === 0
+      ? "No picks"
+      : `Showing ${start}–${end} of ${data.total} ${data.total === 1 ? "pick" : "picks"}`;
+  setChildren(
+    els.resultSummary,
+    summary,
+    h("span", { class: "sep", text: "·" }),
+    `sorted by ${SORT_LABELS[state.sort] ?? state.sort}`,
+  );
+}
+
+function renderPagination(data) {
+  const totalPages = Math.max(1, Math.ceil(data.total / data.limit));
+  if (totalPages <= 1) {
+    els.pagination.hidden = true;
+    els.pagination.replaceChildren();
+    return;
+  }
+  els.pagination.hidden = false;
+  const current = Math.min(
+    totalPages,
+    Math.floor(data.offset / data.limit) + 1,
+  );
+  const pages = [];
+  const add = (page) => {
+    if (page >= 1 && page <= totalPages && !pages.includes(page))
+      pages.push(page);
+  };
+  add(1);
+  for (let page = current - 1; page <= current + 1; page += 1) add(page);
+  add(totalPages);
+  pages.sort((a, b) => a - b);
+  const nodes = [
+    h("button", {
+      class: "page-btn",
+      type: "button",
+      disabled: current <= 1,
+      text: "← Prev",
+      attrs: { "aria-label": "Previous page" },
+      events: { click: () => goToPage(current - 1) },
+    }),
+  ];
+  let previous = 0;
+  for (const page of pages) {
+    if (page - previous > 1) {
+      nodes.push(
+        h("span", {
+          class: "page-ellipsis",
+          attrs: { "aria-hidden": "true" },
+          text: "…",
+        }),
+      );
+    }
+    nodes.push(
+      h("button", {
+        class: `page-btn${page === current ? " is-active" : ""}`,
+        type: "button",
+        text: String(page),
+        attrs: {
+          "aria-label": `Page ${page}`,
+          "aria-current": page === current ? "page" : undefined,
+        },
+        events: { click: () => goToPage(page) },
+      }),
+    );
+    previous = page;
+  }
+  nodes.push(
+    h("button", {
+      class: "page-btn",
+      type: "button",
+      disabled: current >= totalPages,
+      text: "Next →",
+      attrs: { "aria-label": "Next page" },
+      events: { click: () => goToPage(current + 1) },
+    }),
+  );
+  els.pagination.replaceChildren(...nodes);
+}
+
+function renderEmptyState(filtered) {
+  els.emptyState.hidden = false;
+  if (filtered) {
+    els.emptyTitle.textContent = "No picks match these filters";
+    els.emptyText.textContent =
+      "Try widening the year range or score range, clearing the search, or turning off a source filter.";
+    const button = h("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Reset filters",
+      events: { click: resetFilters },
+    });
+    els.emptyActions.replaceChildren(button);
+    return;
+  }
+  els.emptyTitle.textContent = meta?.lastRefreshAt
+    ? "No unrated picks yet"
+    : "No recommendations yet";
+  els.emptyText.textContent =
+    "Run moviesync recs refresh in a terminal to read your six sites and build the local recommendation pool. When it finishes, reload this page.";
+  const guide = h("code", {
+    class: "code-pill",
+    text: "moviesync recs refresh",
+  });
+  const reload = h("button", {
+    class: "btn btn-primary",
+    type: "button",
+    text: "Reload data",
+    events: { click: () => reloadAll() },
+  });
+  els.emptyActions.replaceChildren(guide, reload);
+}
+
+function renderResults(data) {
+  hideError();
+  setSummary(data);
+  els.cards.classList.remove("is-loading");
+  els.cards.setAttribute("aria-busy", "false");
+  if (data.items.length === 0) {
+    els.cards.replaceChildren();
+    els.pagination.hidden = true;
+    els.pagination.replaceChildren();
+    renderEmptyState(hasActiveFilters());
+    return;
+  }
+  els.emptyState.hidden = true;
+  const fragment = document.createDocumentFragment();
+  for (const rec of data.items) fragment.appendChild(renderCard(rec));
+  els.cards.replaceChildren(fragment);
+  renderPagination(data);
+}
+
+async function loadRecommendations() {
+  if (state.view !== "picks") return;
+  const requestId = ++activeRequest;
+  els.errorBanner.hidden = true;
+  els.emptyState.hidden = true;
+  els.cards.classList.add("is-loading");
+  els.cards.setAttribute("aria-busy", "true");
+  if (!currentPage) {
+    els.resultSummary.textContent = "Loading recommendations…";
+    els.pagination.hidden = true;
+    renderSkeletons(12);
+  }
+  try {
+    const data = await apiGet(
+      `/api/recommendations?${apiParamsFromState().toString()}`,
+    );
+    if (requestId !== activeRequest) return;
+    if (data.items.length === 0 && data.total > 0 && state.page > 1) {
+      state.page = Math.max(1, Math.ceil(data.total / data.limit));
+      syncUrl("replace");
+      await loadRecommendations();
+      return;
+    }
+    currentPage = data;
+    renderResults(data);
+  } catch (error) {
+    if (requestId !== activeRequest) return;
+    els.cards.classList.remove("is-loading");
+    els.cards.setAttribute("aria-busy", "false");
+    if (!currentPage) {
+      els.cards.replaceChildren();
+      els.resultSummary.textContent = "Could not load recommendations";
+    }
+    showError(errorMessage(error));
+  }
+}
+
+function showError(message) {
+  els.errorText.textContent = message;
+  els.errorBanner.hidden = false;
+}
+
+function hideError() {
+  els.errorBanner.hidden = true;
+}
+
+/* ---------- Detail dialog ---------- */
+
+function meter(pct) {
+  const fill = h("div", { class: "meter-fill" });
+  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  return h("div", { class: "meter" }, [fill]);
+}
+
+function signalCards(signals) {
+  const out = [];
+  const siteHead = (site) =>
+    h("span", { class: "signal-site" }, [
+      h("span", { class: `dot ${SITE_META[site].dot}` }),
+      SITE_META[site].label,
+    ]);
+
+  if (signals.ml) {
+    const ml = signals.ml;
+    const notes = [
+      `Predicted ${fmtScore(ml.prediction)}★, fallback ${fmtScore(ml.fallback)}★`,
+    ];
+    if (typeof ml.avg === "number") {
+      notes.push(
+        `community avg ${fmtScore(ml.avg, 2)}/5${ml.numRatings ? ` from ${fmtCompact(ml.numRatings)} ratings` : ""}`,
+      );
+    }
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("movielens"),
+          h("span", {
+            class: "signal-value",
+            text: `${fmtScore(ml.blend)} / 10`,
+          }),
+        ]),
+        meter(ml.blend * 10),
+        h("p", { class: "signal-note", text: notes.join(" · ") }),
+      ]),
+    );
+  }
+  if (signals.cr) {
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("criticker"),
+          h("span", { class: "signal-value", text: `PSI ${signals.cr.psi}` }),
+        ]),
+        meter(signals.cr.psi),
+        h("p", {
+          class: "signal-note",
+          text: "Criticker's personal similarity index, out of 100 — how strongly your taste profile matches this title.",
+        }),
+      ]),
+    );
+  }
+  if (signals.kp) {
+    const kp = signals.kp;
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("kinopoisk"),
+          h("span", { class: "signal-value", text: `Rank #${kp.rank}` }),
+        ]),
+        h("p", {
+          class: "signal-note",
+          text: `In your Kinopoisk recommendation list${typeof kp.rating === "number" ? ` · KP rating ${fmtScore(kp.rating)}` : ""}.`,
+        }),
+      ]),
+    );
+  }
+  if (signals.imdb) {
+    const imdb = signals.imdb;
+    const notes = [`IMDb Top Picks #${imdb.rank}`];
+    if (typeof imdb.rating === "number")
+      notes.push(`IMDb ${fmtScore(imdb.rating)}/10`);
+    if (imdb.votes) notes.push(`${fmtCompact(imdb.votes)} votes`);
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("imdb"),
+          h("span", { class: "signal-value", text: `#${imdb.rank}` }),
+        ]),
+        h("p", { class: "signal-note", text: notes.join(" · ") }),
+      ]),
+    );
+  }
+  if (signals.ms) {
+    const ms = signals.ms;
+    const notes = [`MyShows match ${Math.round(ms.percent)}%`];
+    if (typeof ms.rating === "number")
+      notes.push(`show rating ${fmtScore(ms.rating, 2)}/5`);
+    if (ms.voted) notes.push(`${fmtCompact(ms.voted)} votes`);
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("myshows"),
+          h("span", {
+            class: "signal-value",
+            text: `${Math.round(ms.percent)}%`,
+          }),
+        ]),
+        meter(ms.percent),
+        h("p", { class: "signal-note", text: notes.join(" · ") }),
+      ]),
+    );
+  }
+  if (signals.lb) {
+    const lb = signals.lb;
+    const hits = Array.isArray(lb.hits) ? lb.hits : [];
+    const bonus = 0.1 * Math.min(3, Math.max(0, lb.score));
+    out.push(
+      h("div", { class: "signal-card" }, [
+        h("div", { class: "signal-head" }, [
+          siteHead("letterboxd"),
+          h("span", { class: "signal-value", text: `+${fmtScore(bonus, 2)}` }),
+        ]),
+        h("p", {
+          class: "signal-note",
+          text: `Similar Films score ${fmtScore(lb.score, 2)} from ${hits.length} of your favorite film${hits.length === 1 ? "" : "s"}.`,
+        }),
+        hits.length > 0
+          ? h(
+              "div",
+              { class: "signal-hits" },
+              hits.slice(0, 8).map((hit) =>
+                h("span", {
+                  class: "signal-hit",
+                  text: `${hit.seed}${hit.rank ? ` #${hit.rank}` : ""}`,
+                  attrs: {
+                    title: `${hit.seed} (${hit.year ?? "?"}) — similar rank ${hit.rank}`,
+                  },
+                }),
+              ),
+            )
+          : null,
+      ]),
+    );
+  }
+  return out;
+}
+
+function buildDetailLinks(title, signals) {
+  const links = [];
+  const seen = new Set();
+  const add = (label, raw) => {
+    const href = safeLinkUrl(raw);
+    if (!href || seen.has(href)) return;
+    seen.add(href);
+    links.push({ label, href });
+  };
+  const imdbId = title.imdbId || signals.imdb?.tt;
+  if (imdbId) add("IMDb", `https://www.imdb.com/title/${imdbId}/`);
+  if (signals.ml)
+    add(
+      "MovieLens",
+      signals.ml.url ?? `https://movielens.org/movies/${signals.ml.movieId}`,
+    );
+  if (signals.cr) add("Criticker", signals.cr.url);
+  if (signals.kp) add("Kinopoisk", signals.kp.url);
+  if (signals.ms) add("MyShows", signals.ms.url);
+  if (signals.lb) add("Letterboxd", signals.lb.url);
+  return links.map((link) =>
+    h("a", {
+      class: "detail-link",
+      attrs: { href: link.href, target: "_blank", rel: "noopener noreferrer" },
+      text: `${link.label} ↗`,
+    }),
+  );
+}
+
+function renderDetail(detail) {
+  const title = detail.title;
+  const rec = detail.recommendation;
+  const signals = rec?.signals ?? {};
+
+  const poster = posterNode(title, "detail-poster");
+  const original =
+    title.originalTitle && title.originalTitle !== title.title
+      ? h("p", { class: "detail-original", text: title.originalTitle })
+      : null;
+
+  const facts = [];
+  if (title.year)
+    facts.push(h("span", { class: "fact-chip", text: String(title.year) }));
+  facts.push(h("span", { class: "fact-chip", text: kindLabel(title.kind) }));
+  const runtime = runtimeText(title.runtime);
+  if (runtime) facts.push(h("span", { class: "fact-chip", text: runtime }));
+  if (title.imdbId)
+    facts.push(h("span", { class: "fact-chip", text: title.imdbId }));
+
+  const headChildren = [
+    h("p", {
+      class: "detail-eyebrow",
+      text: `${kindLabel(title.kind)}${title.year ? ` · ${title.year}` : ""}`,
+    }),
+    h("h2", { class: "detail-title", id: "detail-title", text: title.title }),
+    original,
+    h("div", { class: "detail-facts" }, facts),
+  ];
+  if ((title.genres ?? []).length > 0) {
+    headChildren.push(
+      h(
+        "div",
+        { class: "detail-genres" },
+        title.genres.map((genre) =>
+          h("span", { class: "genre-chip", text: genre }),
+        ),
+      ),
+    );
+  }
+
+  if (rec) {
+    const lbBonus = signals.lb
+      ? 0.1 * Math.min(3, Math.max(0, signals.lb.score))
+      : 0;
+    const consensus = Math.max(0, rec.rankScore - rec.baseScore - lbBonus);
+    const chips = [
+      h("span", {
+        class: "breakdown-chip",
+        text: `Base ${fmtScore(rec.baseScore, 2)}`,
+      }),
+    ];
+    if (consensus > 0.004) {
+      chips.push(
+        h("span", {
+          class: "breakdown-chip",
+          text: `Consensus +${fmtScore(consensus, 2)}`,
+        }),
+      );
+    }
+    if (lbBonus > 0.004) {
+      chips.push(
+        h("span", {
+          class: "breakdown-chip",
+          text: `Letterboxd +${fmtScore(lbBonus, 2)}`,
+        }),
+      );
+    }
+    if (typeof rec.historyAffinity === "number") {
+      chips.push(
+        h("span", {
+          class: "breakdown-chip",
+          text: `History ${fmtScore(rec.historyAffinity)}`,
+        }),
+      );
+    }
+    if (typeof rec.quality === "number") {
+      chips.push(
+        h("span", {
+          class: "breakdown-chip",
+          text: `Community ${fmtScore(rec.quality)}`,
+        }),
+      );
+    }
+    headChildren.push(
+      h("div", { class: "detail-score-row" }, [
+        h("div", { class: "detail-score" }, [
+          fmtScore(rec.score),
+          h("small", { text: "/10" }),
+        ]),
+        h("div", { class: "detail-score-label" }, [
+          "Likely match",
+          h("span", {
+            text: `${rec.sourceCount} source${rec.sourceCount === 1 ? "" : "s"} · ranked by your ratings`,
+          }),
+        ]),
+        h("div", { class: "detail-breakdown" }, chips),
+      ]),
+    );
+  }
+
+  const links = buildDetailLinks(title, signals);
+  if (links.length > 0) {
+    headChildren.push(h("div", { class: "detail-links" }, links));
+  }
+
+  const sections = [];
+  if (title.plot) {
+    sections.push(
+      h("section", { class: "detail-section" }, [
+        h("h3", { text: "Synopsis" }),
+        h("p", { class: "detail-plot", text: title.plot }),
+      ]),
+    );
+  }
+  const cards = signalCards(signals);
+  if (cards.length > 0) {
+    sections.push(
+      h("section", { class: "detail-section" }, [
+        h("h3", { text: "Why it's here" }),
+        h("div", { class: "signal-grid" }, cards),
+      ]),
+    );
+  }
+  const ratings = Array.isArray(detail.ratings) ? detail.ratings : [];
+  const ratingsContent =
+    ratings.length > 0
+      ? ratings.map((rating) => {
+          const site = SITE_META[rating.site];
+          return h("span", { class: "your-rating-pill" }, [
+            site ? h("span", { class: `dot ${site.dot}` }) : null,
+            `${site ? site.label : rating.site}: ${rating.normalized}/10`,
+            h("small", { text: `raw ${rating.rawValue}` }),
+          ]);
+        })
+      : [
+          h("span", {
+            text: "Not rated on any connected site — that's why it's a pick.",
+          }),
+        ];
+  sections.push(
+    h("section", { class: "detail-section" }, [
+      h("h3", { text: "Your ratings" }),
+      h("div", { class: "detail-ratings" }, ratingsContent),
+    ]),
+  );
+
+  setChildren(
+    els.detailBody,
+    h("div", { class: "detail-hero" }, [
+      poster,
+      h("div", { class: "detail-head" }, headChildren),
+    ]),
+    sections,
+  );
+  els.detailBody.scrollTop = 0;
+}
+
+async function openDetail(id, trigger) {
+  lastTrigger = trigger || document.activeElement;
+  setChildren(
+    els.detailBody,
+    h("p", { class: "detail-plot", text: "Loading details…" }),
+  );
+  if (!els.detailDialog.open) {
+    els.detailDialog.showModal();
+    document.body.classList.add("modal-open");
+  }
+  try {
+    const detail = await apiGet(`/api/titles/${encodeURIComponent(id)}`);
+    if (!els.detailDialog.open) return;
+    renderDetail(detail);
+  } catch (error) {
+    if (!els.detailDialog.open) return;
+    setChildren(
+      els.detailBody,
+      h("section", { class: "detail-section" }, [
+        h("h2", {
+          class: "detail-title",
+          id: "detail-title",
+          text: "Couldn't load details",
+        }),
+        h("p", { class: "detail-plot", text: errorMessage(error) }),
+      ]),
+    );
+  }
+}
+
+/* ---------- Profile ---------- */
+
+function statCard(label, value, note) {
+  return h("div", { class: "stat-card" }, [
+    h("div", { class: "stat-label", text: label }),
+    h("div", { class: "stat-value", text: value }),
+    note ? h("div", { class: "stat-note", text: note }) : null,
+  ]);
+}
+
+function emptyNote(text) {
+  return h("p", { class: "panel-note", text });
+}
+
+function renderProfileSites(siteCounts) {
+  if (siteCounts.length === 0) return [emptyNote("No site ratings yet.")];
+  const max = Math.max(...siteCounts.map((entry) => entry.count), 1);
+  return [
+    h(
+      "div",
+      { class: "stat-rows" },
+      siteCounts.map((entry) => {
+        const site = SITE_META[entry.site];
+        const fill = h("div", {
+          class: `bar-fill ${site ? `site-${entry.site}` : ""}`,
+        });
+        fill.style.width = `${(entry.count / max) * 100}%`;
+        return h("div", { class: "bar-row" }, [
+          h(
+            "span",
+            {
+              class: "bar-label",
+              attrs: { title: site ? site.label : entry.site },
+            },
+            [
+              site ? h("span", { class: `dot ${site.dot}` }) : null,
+              site ? site.label : entry.site,
+            ],
+          ),
+          h("div", { class: "bar-track" }, [fill]),
+          h("span", {
+            class: "bar-value",
+            text: `${fmtNumber(entry.count)} · avg ${typeof entry.average === "number" ? fmtScore(entry.average) : "—"}`,
+          }),
+        ]);
+      }),
+    ),
+  ];
+}
+
+function renderProfileKinds(kindCounts) {
+  const rows = [
+    { key: "film", label: "Films", count: kindCounts.film ?? 0 },
+    { key: "tv", label: "TV", count: kindCounts.tv ?? 0 },
+  ];
+  if ((kindCounts.unknown ?? 0) > 0) {
+    rows.push({
+      key: "unknown",
+      label: "Unknown",
+      count: kindCounts.unknown ?? 0,
+    });
+  }
+  const total = rows.reduce((sum, row) => sum + row.count, 0);
+  if (total === 0) return [emptyNote("No rated titles yet.")];
+  return [
+    h(
+      "div",
+      { class: "kind-split" },
+      rows.map((row) => {
+        const pct = (row.count / total) * 100;
+        const fill = h("div", {
+          class: `kind-fill${row.key === "tv" || row.key === "unknown" ? " tv" : ""}`,
+        });
+        fill.style.width = `${pct}%`;
+        return h("div", { class: "kind-row" }, [
+          h("div", { class: "kind-head" }, [
+            h("span", { class: "kind-name", text: row.label }),
+            h("span", {
+              class: "kind-count",
+              text: `${fmtNumber(row.count)} · ${Math.round(pct)}%`,
+            }),
+          ]),
+          h("div", { class: "kind-track" }, [fill]),
+        ]);
+      }),
+    ),
+  ];
+}
+
+function renderDistribution(distribution) {
+  const entries =
+    Array.isArray(distribution) && distribution.length > 0
+      ? distribution
+      : Array.from({ length: 10 }, (_, index) => ({
+          score: index + 1,
+          count: 0,
+        }));
+  const max = Math.max(...entries.map((entry) => entry.count), 1);
+  return [
+    h(
+      "div",
+      { class: "bar-chart" },
+      entries.map((entry) => {
+        const fill = h("div", { class: "vbar-fill" });
+        fill.style.height = `${(entry.count / max) * 100}%`;
+        return h(
+          "div",
+          {
+            class: "vbar",
+            attrs: {
+              title: `${entry.count} title${entry.count === 1 ? "" : "s"} rated ${entry.score}/10`,
+            },
+          },
+          [
+            h("span", {
+              class: "vbar-count",
+              text: entry.count > 0 ? fmtNumber(entry.count) : "",
+            }),
+            h("div", { class: "vbar-track" }, [fill]),
+            h("span", { class: "vbar-label", text: String(entry.score) }),
+          ],
+        );
+      }),
+    ),
+  ];
+}
+
+function renderDecades(decades) {
+  if (!Array.isArray(decades) || decades.length === 0) {
+    return [emptyNote("No dated ratings yet.")];
+  }
+  return [
+    h(
+      "div",
+      { class: "bar-chart bar-chart-decades" },
+      decades.map((entry) => {
+        const fill = h("div", { class: "vbar-fill avg" });
+        fill.style.height = `${Math.max(0, Math.min(100, (entry.avg / 10) * 100))}%`;
+        return h(
+          "div",
+          {
+            class: "hbar-col",
+            attrs: {
+              title: `${entry.decade}s: ${entry.count} title${entry.count === 1 ? "" : "s"}, average ${fmtScore(entry.avg, 2)}/10`,
+            },
+          },
+          [
+            h("span", { class: "vbar-count", text: fmtScore(entry.avg) }),
+            h("div", { class: "vbar-track" }, [fill]),
+            h("span", { class: "vbar-label", text: `${entry.decade}s` }),
+            h("span", {
+              class: "vbar-sub",
+              text: `${entry.count} title${entry.count === 1 ? "" : "s"}`,
+            }),
+          ],
+        );
+      }),
+    ),
+  ];
+}
+
+function statusLabel(task) {
+  const [prefix, rest] = task.split(":");
+  const site = SITE_META[rest];
+  const name = site ? site.label : rest;
+  if (prefix === "ratings") return `Ratings · ${name}`;
+  if (prefix === "source") return `Feed · ${name}`;
+  if (prefix === "lookup") return `Lookups · ${name}`;
+  return task;
+}
+
+function statusCount(task, count) {
+  const prefix = task.split(":")[0];
+  if (prefix === "ratings")
+    return `${fmtNumber(count)} rating${count === 1 ? "" : "s"}`;
+  if (prefix === "source")
+    return `${fmtNumber(count)} item${count === 1 ? "" : "s"}`;
+  if (prefix === "lookup")
+    return `${fmtNumber(count)} match${count === 1 ? "" : "es"}`;
+  return fmtNumber(count);
+}
+
+function renderStatuses(statuses) {
+  if (!Array.isArray(statuses) || statuses.length === 0) {
+    return [
+      emptyNote(
+        "No refresh has run yet. Run moviesync recs refresh in a terminal.",
+      ),
+    ];
+  }
+  const order = { ratings: 0, source: 1, lookup: 2 };
+  const sorted = [...statuses].sort((a, b) => {
+    const pa = order[a.task.split(":")[0]] ?? 9;
+    const pb = order[b.task.split(":")[0]] ?? 9;
+    return pa - pb || a.task.localeCompare(b.task);
+  });
+  return sorted.map((status) => {
+    const timeText = status.lastSuccessAt
+      ? `Last ok ${fmtDateTime(status.lastSuccessAt)}`
+      : `Attempted ${fmtDateTime(status.lastAttemptAt)}`;
+    return h(
+      "div",
+      {
+        class: `status-row ${status.ok ? "is-ok" : "is-fail"}`,
+        attrs: {
+          title: `Last attempt: ${fmtFullDateTime(status.lastAttemptAt)}`,
+        },
+      },
+      [
+        h("span", { class: "status-dot", attrs: { "aria-hidden": "true" } }),
+        h("span", { class: "status-name", text: statusLabel(status.task) }),
+        h("span", {
+          class: "status-detail",
+          text: statusCount(status.task, status.itemCount),
+        }),
+        h("span", { class: "status-time", text: timeText }),
+        !status.ok && status.error
+          ? h("div", { class: "status-error", text: status.error })
+          : null,
+      ],
+    );
+  });
+}
+
+function renderProfile(profileData) {
+  els.profileError.hidden = true;
+  const sites = Array.isArray(profileData.siteCounts)
+    ? profileData.siteCounts
+    : [];
+  const kinds = profileData.kindCounts ?? { film: 0, tv: 0, unknown: 0 };
+  const totalTitles = profileData.totalTitles ?? 0;
+  const totalRatings = profileData.totalRatings ?? 0;
+  const connected = sites.filter((entry) => entry.count > 0).length;
+
+  els.profileStats.replaceChildren(
+    statCard(
+      "Titles rated",
+      fmtNumber(totalTitles),
+      `${fmtNumber(totalRatings)} site rating${totalRatings === 1 ? "" : "s"} total`,
+    ),
+    statCard(
+      "Average rating",
+      typeof profileData.overallAverage === "number"
+        ? fmtScore(profileData.overallAverage, 2)
+        : "—",
+      "Averaged per title across sites",
+    ),
+    statCard(
+      "Films / TV",
+      `${fmtNumber(kinds.film ?? 0)} / ${fmtNumber(kinds.tv ?? 0)}`,
+      (kinds.unknown ?? 0) > 0
+        ? `${kinds.unknown} unknown kind`
+        : "Consolidated rated titles",
+    ),
+    statCard(
+      "Sites with ratings",
+      `${connected} / 6`,
+      sites.length > 0
+        ? "All six sites read during refresh"
+        : "Run recs refresh to read",
+    ),
+  );
+
+  els.profileSites.replaceChildren(...renderProfileSites(sites));
+  els.profileKinds.replaceChildren(...renderProfileKinds(kinds));
+  els.profileDistribution.replaceChildren(
+    ...renderDistribution(profileData.ratingDistribution),
+  );
+  els.profileDecades.replaceChildren(...renderDecades(profileData.decades));
+
+  const statuses = Array.isArray(meta?.sourceStatuses)
+    ? meta.sourceStatuses
+    : [];
+  els.profileStatuses.replaceChildren(...renderStatuses(statuses));
+  els.profileRefreshNote.textContent = meta?.lastRefreshAt
+    ? `Last refresh ${fmtFullDateTime(meta.lastRefreshAt)} · ${fmtNumber(meta.totalRecommendations ?? 0)} picks from ${fmtNumber(meta.totalTitles ?? 0)} rated titles.`
+    : "No refresh recorded yet. Run moviesync recs refresh to populate this page.";
+}
+
+function showProfileError(message) {
+  els.profileErrorText.textContent = message;
+  els.profileError.hidden = false;
+}
+
+async function loadProfile() {
+  els.profileError.hidden = true;
+  try {
+    const [profileData, metadata] = await Promise.all([
+      apiGet("/api/profile"),
+      apiGet("/api/meta"),
+    ]);
+    meta = metadata;
+    renderMeta();
+    renderProfile(profileData);
+  } catch (error) {
+    showProfileError(errorMessage(error));
+  }
+}
+
+/* ---------- Reload / view switching ---------- */
+
+async function reloadAll() {
+  els.reloadButton.classList.add("is-spinning");
+  try {
+    await loadMeta();
+    if (state.view === "profile") {
+      await loadProfile();
+    } else {
+      currentPage = null;
+      await loadRecommendations();
+    }
+  } catch (error) {
+    if (state.view === "profile") showProfileError(errorMessage(error));
+    else showError(errorMessage(error));
+  } finally {
+    window.setTimeout(
+      () => els.reloadButton.classList.remove("is-spinning"),
+      450,
+    );
+  }
+}
+
+function renderView() {
+  const isProfile = state.view === "profile";
+  els.picksView.hidden = isProfile;
+  els.profileView.hidden = !isProfile;
+  els.tabs.forEach((tab) => {
+    const active = tab.dataset.view === state.view;
+    tab.classList.toggle("is-active", active);
+    if (active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
+  document.title = isProfile ? "Profile — Moviesync Recs" : "Moviesync Recs";
+}
+
+function setView(view) {
+  if (view !== "picks" && view !== "profile") return;
+  if (state.view === view) return;
+  window.clearTimeout(searchTimer);
+  state.view = view;
+  syncUrl("push");
+  renderView();
+  if (view === "profile") loadProfile();
+  else loadRecommendations();
+}
+
+/* ---------- Wiring ---------- */
+
+function bindEvents() {
+  els.tabs.forEach((tab) => {
+    tab.addEventListener("click", () => setView(tab.dataset.view));
+  });
+  els.reloadButton.addEventListener("click", () => reloadAll());
+  els.retryButton.addEventListener("click", () => reloadAll());
+  els.profileRetryButton.addEventListener("click", () => loadProfile());
+
+  els.filtersForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    applyControls("push");
+  });
+
+  els.qInput.addEventListener("input", () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      state.q = els.qInput.value.trim();
+      state.page = 1;
+      els.resetButton.hidden = !hasActiveFilters();
+      syncUrl("replace");
+      hideError();
+      loadRecommendations();
+    }, 260);
+  });
+
+  els.typeButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      readControls();
+      state.type = button.dataset.type;
+      commitStateChange("push");
+    });
+  });
+
+  for (const select of [
+    els.sortSelect,
+    els.genreSelect,
+    els.minSourcesSelect,
+    els.limitSelect,
+  ]) {
+    select.addEventListener("change", () => {
+      readControls();
+      if (select === els.limitSelect) {
+        state.limit = [24, 48, 96].includes(Number(els.limitSelect.value))
+          ? Number(els.limitSelect.value)
+          : 24;
+      }
+      applyControls("push");
+    });
+  }
+
+  for (const input of [
+    els.afterInput,
+    els.beforeInput,
+    els.minScoreInput,
+    els.maxScoreInput,
+  ]) {
+    input.addEventListener("change", () => {
+      readControls();
+      applyControls("push");
+    });
+  }
+
+  els.sourceChips.forEach((button) => {
+    button.addEventListener("click", () => {
+      readControls();
+      const site = button.dataset.source;
+      state.sources = state.sources.includes(site)
+        ? state.sources.filter((entry) => entry !== site)
+        : [...state.sources, site];
+      commitStateChange("push");
+    });
+  });
+
+  els.sourceModeButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      readControls();
+      state.sourceMode = button.dataset.sourceMode === "all" ? "all" : "any";
+      commitStateChange("push");
+    });
+  });
+
+  els.resetButton.addEventListener("click", resetFilters);
+
+  els.detailClose.addEventListener("click", () => els.detailDialog.close());
+  els.detailDialog.addEventListener("click", (event) => {
+    if (event.target === els.detailDialog) els.detailDialog.close();
+  });
+  els.detailDialog.addEventListener("close", () => {
+    document.body.classList.remove("modal-open");
+    if (lastTrigger && typeof lastTrigger.focus === "function")
+      lastTrigger.focus();
+  });
+
+  window.addEventListener("popstate", () => {
+    window.clearTimeout(searchTimer);
+    state = readStateFromUrl();
+    syncControls();
+    renderView();
+    if (state.view === "profile") loadProfile();
+    else loadRecommendations();
+  });
+}
+
+async function init() {
+  state = readStateFromUrl();
+  bindEvents();
+  syncControls();
+  renderView();
+  try {
+    await loadMeta();
+  } catch (error) {
+    if (state.view === "picks") showError(errorMessage(error));
+    else showProfileError(errorMessage(error));
+  }
+  if (state.view === "profile") await loadProfile();
+  else await loadRecommendations();
+}
+
+void init();

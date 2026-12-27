@@ -15,6 +15,8 @@ Films sync across Letterboxd, Kinopoisk, Criticker, IMDb, MovieLens and MyShows.
 
 It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Titles without a rating (watched-only, watchlist) are ignored completely.
 
+It also includes a local recommendations web app (`moviesync recs refresh` + `moviesync recs serve`) that ranks unwatched film and TV picks from the same six profiles.
+
 ## Requirements
 
 - macOS with Google Chrome installed
@@ -67,10 +69,86 @@ The first `check` maps the Letterboxd library to IMDb IDs by visiting each film 
 | `moviesync login` | Opens the app's Chrome window on the six sites and waits until all six logins are confirmed. |
 | `moviesync check [--limit N] [--verbose]` | Reads all six sites and prints the plan. Never writes ratings or creates a run. |
 | `moviesync sync [--yes] [--limit N] [--verbose]` | Shows the plan, asks `Apply N addition(s)? [y/N]`, then writes, verifies and reports. `--yes` skips the prompt. |
+| `moviesync recs refresh [--existing] [--verbose]` | Reads all six sites and rebuilds local recommendations in `~/.moviesync/recs.sqlite3`. Read-only against the sites. `--verbose` prints the JSON refresh report. |
+| `moviesync recs serve [--port N]` | Serves the local recommendations web app and JSON API on `127.0.0.1` (default port `4310`). Needs no Chrome session, `--existing`, or `config.json`. |
 
-Options: `--config <path>` (default `./config.json`), `--home <path>` (data directory, default `~/.moviesync`), `--existing` (use your already-open Chrome through the browse extension instead of the app's own Chrome profile).
+Options: `--config <path>` (default `./config.json`), `--home <path>` (data directory, default `~/.moviesync`), `--existing` (use your already-open Chrome through the browse extension instead of the app's own Chrome profile), `--port <n>` (port for `recs serve`, default `4310`).
 
-Exit codes: `0` success or cancelled, `1` error or incomplete/failed verification, `2` usage error, `130` interrupted.
+Exit codes: `0` success or cancelled, `1` error, incomplete/failed verification, or a failed `recs refresh` task, `2` usage error, `130` interrupted.
+
+## Local recommendations app
+
+`moviesync recs` turns your consolidated ratings into a fast, local-only browsing app. It is strictly additive: it uses a separate database (`~/.moviesync/recs.sqlite3`), leaves `state.sqlite3` schema and existing sync behavior untouched, never writes ratings, and reads all six sites with the same adapters as `check`.
+
+### Refresh and serve
+
+```bash
+moviesync recs refresh --existing   # read ratings + recommendation feeds with your already-open Chrome
+moviesync recs serve                # open http://127.0.0.1:4310/ in your browser
+```
+
+Without `--existing`, `recs refresh` uses the app's dedicated Chrome profile exactly like `check`/`sync` (run `moviesync login` first if needed). `recs serve` only opens `recs.sqlite3`; it never starts Chrome, calls a site, or needs config. The server binds `127.0.0.1` only; use `--port <n>` to pick another loopback port.
+
+Run `recs refresh` whenever you want fresh picks, then press the reload button (or reload the page). While the server is running it serves the UI stored in `src/recs/web/`.
+
+### What it reads
+
+Each refresh runs independent, bounded tasks and keeps the last good data when one fails:
+
+| Source | Feed used | Enrichment lookup |
+| --- | --- | --- |
+| Ratings (all six sites) | Existing read adapters: Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens, MyShows | — |
+| MovieLens | Frontpage sections plus 3 all-time explore pages and 3 explore pages restricted to `minYear = current year − 5` (`hasRated=no`, sorted by prediction) | Search lookup by IMDb ID or title/year for candidates without a MovieLens signal (cached in `lookup_cache`) |
+| Criticker | Top 60 unrated-film cards carrying PSI on `/films/?ratings=unrated` (retained at most as PSI/lookup seeds unless another direct signal applies) | PSI search lookup (`/?type=films` or `/?type=tv&search=...`) for candidates without PSI, matched by normalized title and year (±1), cached including misses |
+| Kinopoisk | `/lists/movies/recommendation/` (up to 50 cards) | — |
+| IMDb | Rendered `what-to-watch/top-picks/` links (top 12) plus each title page's JSON-LD metadata | — |
+| MyShows | `recommendation.Get {count: 100}` using the session token obtained in memory from `/api/session` (never stored) | — |
+| Letterboxd | Similar Films pages for up to 10 of your top-rated (4.5–5★; normally all 5★) favorite films from your Letterboxd ratings, aggregated across favorites; favorites with no Nanocrowd similar-film data are skipped | — |
+
+- Ratings are consolidated by normalized IMDb ID, or by title + year when an IMDb ID is absent, and stored as one title with per-site raw and 1–10 normalized ratings. `rating_history` grows only when a stored rating value changes; failed site reads keep that site's previous ratings and status.
+- Recommendation feed payloads are stored in `source_items` per site and only replaced when that site's task succeeds. Lookup results (`found` hits and misses) are cached in `lookup_cache`; each refresh spends a bounded budget on uncached lookups (Criticker: 36 overall + 20 recent targets, at most 40 fetches; MovieLens: 30 + 18 targets, at most 30 fetches), selecting targets by preliminary score and alternating film/TV when both kinds are available.
+- Picks are regenerated from the stored feeds + lookup cache after every refresh. A candidate must have a direct personal signal (MovieLens, Kinopoisk, IMDb Top Picks, or MyShows); a lone Criticker PSI or Letterboxd similarity score only amplifies an eligible candidate. Any title already rated on any connected site is excluded by IMDb ID or normalized title + year.
+
+### Scoring
+
+The app computes a match score from 0–10 using the same ensemble that produced the taste-ranked top lists:
+
+| Signal | Weight / effect |
+| --- | --- |
+| MovieLens prediction | `blend = (prediction × 2 + fallback × 2) / 2`; weight `1.0` (0–10) |
+| Criticker PSI | `PSI / 10`; weight `0.9` |
+| Kinopoisk recommendations | `rank` mapped to `clamp(10 − 2 × (rank − 1) / 49, 8, 10)`; weight `0.9` |
+| IMDb Top Picks | `rank` mapped to `clamp(10 − 1.5 × (rank − 1) / 11, 8.5, 10)`; weight `0.8` |
+| MyShows match % | `percent / 10`; weight `0.8` |
+| Community quality | Average of available ratings on a 10-point scale (MovieLens avg × 2, Kinopoisk rating, IMDb rating, MyShows rating × 2); weight `0.3` |
+| History affinity | Smoothed average of your ratings for the same kind + decade (at least 3 titles, prior weight 5 at your overall average); weight `0.15` |
+| Consensus | `+0.2` for each direct site beyond the first |
+| Letterboxd Similar Films | `+0.1 × min(3, similar-score)` from the aggregated favorites signal |
+
+The base score is the weighted average of present signals (including quality and history), then consensus and Letterboxd bonuses are added; the displayed score is capped at `10`. The detail dialog shows the base score, inferred consensus/Letterboxd bonus, history/community components, each site signal, and a link to the matching page on that site.
+
+### Web app
+
+- **Picks**: search by title or original title, type (All / Films / TV), year from/to, genre, minimum sources, min/max score, source-site chips with Any/All match mode, and sorting by best match, newest, oldest, community rating, most sources, or title A–Z. Results are paginated (24/48/96 per page) and every filter is kept in the URL so views can be bookmarked or shared. Clicking a card opens a detail dialog with poster, synopsis, score breakdown, per-site explanation, your ratings for that title, and external links.
+- **Profile**: consolidated title and rating counts, average rating, film/TV split, ratings by site with averages, rating distribution, averages and counts by decade, plus the health of all 14 refresh tasks (ratings, feeds, lookups) with last success/attempt times and failure messages.
+
+### JSON API
+
+The same server exposes read-only JSON endpoints (GET only; invalid parameters return `400 {"error": "..."}`):
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/recommendations` | Paginated picks. Query: `q`, `type=film\|tv`, `after`, `before` (exclusive years), `genre`, `source`/`sources` (repeatable or comma-separated site keys), `sourceMode=any\|all`, `minSources`, `minScore`, `maxScore`, `sort=score\|year_desc\|year_asc\|title\|community\|sources`, `limit` (1–100, default 50), `offset`. Response: `{ total, limit, offset, items }`. |
+| `GET /api/titles/:id` | Title metadata, per-site rating rows, and the recommendation record (signals + score breakdown inputs) when the title is a pick. `404` if unknown. |
+| `GET /api/profile` | Consolidated history profile: site counts/averages, kind counts, rating distribution, overall average, decades and kind+decade buckets. |
+| `GET /api/meta` | Counts, kind/genre/year ranges, per-site coverage, last refresh time, and all task statuses. |
+| `GET /api/health` | `{ "ok": true }`. |
+
+Site keys for `source` filters are `movielens`, `criticker`, `kinopoisk`, `imdb`, `myshows`, and `letterboxd`.
+
+### Failure handling
+
+Every ratings read, feed fetch, and lookup phase is recorded in `source_status` with `ok`, `last_attempt_at`, `last_success_at`, `item_count`, and `error`. A failed task leaves its previous ratings/source items/lookup cache in place while successful tasks are saved; recommendations are then recomputed from the best available data. The app's Profile tab lists all task statuses. `moviesync recs refresh` exits `1` if any task failed (with a summary of failures) and `0` only when every task succeeded.
 
 ## Configuration
 
@@ -99,6 +177,7 @@ Data lives in `~/.moviesync` (override with `--home` or `MOVIESYNC_HOME`):
 
 - `chrome-profile/` — the app's own Chrome profile (cookies/session stay here; never copied from your everyday Chrome)
 - `state.sqlite3` — cached film-ID links, run/action audit log (no cookies, tokens, or passwords)
+- `recs.sqlite3` — consolidated ratings + rating history, recommendation feed snapshots, lookup cache, scored recommendations, and refresh statuses for the local recommendations app (separate from `state.sqlite3`; no cookies, tokens, or passwords)
 - `sync.lock`, `chrome.json` — runtime lock and Chrome debugging-port info
 - `chrome.log` — Chrome's stderr, useful if the window fails to start
 
@@ -152,8 +231,8 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 - Every target batch re-checks that site's logged-in account before writing, and `sync` re-checks all six accounts after you confirm. If an account was switched in the Chrome window, the affected batch is not written.
 - Every write is one-at-a-time with pacing. Rate limits/5xx are retried with backoff; a mutation is retried only after re-reading the target and confirming it is still unrated. Auth/challenge/schema/network/5xx failures stop that site while other sites may continue.
 - Pressing Ctrl-C once asks the current step to stop cooperatively: in-flight writes are verified when possible, remaining actions are recorded as not attempted, the run is finalized and the report is printed. Press Ctrl-C a second time to force exit.
-- Only `moviesync sync` writes ratings. `login` and `check` never mutate site data (reads and ID-lookup caches only).
-- No passwords, cookies, or session tokens are stored in SQLite or `config.json`; the dedicated session lives only in `~/.moviesync/chrome-profile`. With `--existing`, requests use the logged-in session already open in your own Chrome.
+- Only `moviesync sync` writes ratings. `login`, `check`, and `recs refresh` never mutate site data (reads, ID-lookup caches, and recommendations feeds only), and `recs serve` is a read-only local server bound to `127.0.0.1`.
+- No passwords, cookies, or session tokens are stored in SQLite or `config.json`; the dedicated session lives only in `~/.moviesync/chrome-profile`. With `--existing`, requests use the logged-in session already open in your own Chrome. The MyShows session token used during a refresh is held in memory only and never written to `recs.sqlite3`.
 - `config.json`, Chrome profiles, logs, and SQLite state are git-ignored. Never commit them. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Limitations and risks
