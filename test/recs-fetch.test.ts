@@ -352,7 +352,7 @@ test("critickerFeed stores PSI cards and fails on empty pages", async () => {
 });
 
 function kpHtml(title: string): string {
-  return `<a class="base-movie-main-info_link" data-test-id="next-link" href="/film/42/"><span>${title}</span><span>The Original</span><span>, 2024, 1 ч 50 мин</span></a><div>Рейтинг Кинопоиска 8.1</div>`;
+  return `<a class="base-movie-main-info_link" data-test-id="next-link" href="/film/42/"><span>${title}</span><span>The Original</span><span>, 2024, 1 ч 50 мин</span><span>США • драма</span></a><div>Рейтинг Кинопоиска 8.1</div>`;
 }
 
 test("kinopoiskFeed parses recommendation cards and rejects empty pages", async () => {
@@ -378,6 +378,7 @@ test("kinopoiskFeed parses recommendation cards and rejects empty pages", async 
       year: 2024,
       kind: "film",
       rating: 8.1,
+      countries: ["США"],
       url: "https://www.kinopoisk.ru/film/42/",
     });
     body = "<html><body>Nothing here</body></html>";

@@ -343,6 +343,65 @@ test("buildCandidatePool handles title+year matching without IMDb IDs and ignore
   assert.deepEqual(Object.keys(classic.signals), ["kp"]);
 });
 
+test("buildCandidatePool and finalizeCandidates carry Kinopoisk countries into title metadata", () => {
+  const pool = buildCandidatePool([
+    stored(
+      "movielens",
+      "1",
+      ml({ movieId: "1", title: "Heat", year: 1995, imdb: "tt0113277" }),
+    ),
+    stored(
+      "kinopoisk",
+      "55",
+      kp({
+        kpId: "55",
+        title: "Схватка",
+        originalTitle: "Heat",
+        year: 1995,
+        countries: ["США"],
+      }),
+    ),
+    stored(
+      "kinopoisk",
+      "56",
+      kp({
+        kpId: "56",
+        title: "Другое кино",
+        originalTitle: "Other Film",
+        year: 2024,
+        kind: "film",
+        countries: ["Россия", "США", "россия"],
+      }),
+    ),
+  ]);
+  const heat = pool.candidates.find(
+    (candidate) => candidate.imdbId === "tt0113277",
+  );
+  assert.ok(heat);
+  assert.deepEqual(heat.countries, ["США"]);
+  assert.deepEqual(heat.signals.kp?.countries, ["США"]);
+  const other = pool.candidates.find(
+    (candidate) => candidate.title === "Other Film",
+  );
+  assert.ok(other);
+  assert.deepEqual(other.countries, ["Россия", "США"]);
+
+  const result = finalizeCandidates(pool.candidates, {
+    ratedRows: [],
+    now: new Date("2026-01-01T00:00:00.000Z"),
+  });
+  const heatRecord = result.records.find(
+    (record) => record.title.title === "Heat",
+  );
+  assert.ok(heatRecord);
+  assert.deepEqual(heatRecord.title.countries, ["США"]);
+  const otherRecord = result.records.find(
+    (record) => record.title.title === "Other Film",
+  );
+  assert.ok(otherRecord);
+  assert.deepEqual(otherRecord.title.countries, ["Россия", "США"]);
+});
+
 test("candidateLookupQuery prefers original Latin titles and lookup keys are stable", () => {
   const pool = testPool();
   const nevsky = pool.candidates.find(
@@ -380,6 +439,7 @@ function candidate(
     kind,
     signals,
     genres: [],
+    countries: [],
     plot: "",
     aliases: [],
     ...extra,

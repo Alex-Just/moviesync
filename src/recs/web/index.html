@@ -91,21 +91,34 @@
 
           <div class="filters-secondary">
             <div class="field field-year">
-              <label for="filter-after">Year from</label>
-              <input id="filter-after" name="after" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+              <label for="filter-year-from">Year from</label>
+              <input id="filter-year-from" name="yearFrom" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
             </div>
             <div class="field field-year">
-              <label for="filter-before">Year to</label>
-              <input id="filter-before" name="before" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+              <label for="filter-year-to">Year to</label>
+              <input id="filter-year-to" name="yearTo" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
             </div>
-
             <div class="field">
-              <label for="filter-genre">Genre</label>
-              <select id="filter-genre" name="genre">
-                <option value="">Any genre</option>
+              <label for="filter-decade">Decade</label>
+              <select id="filter-decade" name="decade">
+                <option value="">Any decade</option>
               </select>
             </div>
-
+            <div class="field field-genres">
+              <div class="field-label-row">
+                <span class="field-label" id="genres-label">Genres</span>
+                <div class="mini-mode" role="group" aria-label="Genre match mode">
+                  <button type="button" class="mode-btn is-active" data-genre-mode="any" aria-pressed="true" title="Match any selected genre">Any</button>
+                  <button type="button" class="mode-btn" data-genre-mode="all" aria-pressed="false" title="Match every selected genre">All</button>
+                </div>
+              </div>
+              <div class="multi-select" id="filter-genres">
+                <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="genres-label">
+                  <span class="multi-value">Any genre</span><span class="multi-caret" aria-hidden="true">▾</span>
+                </button>
+                <div class="multi-panel" hidden></div>
+              </div>
+            </div>
             <div class="field">
               <label for="filter-min-sources">Min sources</label>
               <select id="filter-min-sources" name="minSources">
@@ -118,7 +131,6 @@
                 <option value="6">6</option>
               </select>
             </div>
-
             <div class="field field-score">
               <label for="filter-min-score">Min score</label>
               <input id="filter-min-score" name="minScore" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="0.0">
@@ -147,6 +159,108 @@
             </div>
             <button type="button" id="reset-filters" class="reset-btn" hidden>Reset filters</button>
           </div>
+
+          <details id="advanced-filters" class="filters-more">
+            <summary class="more-summary">
+              <span class="more-title">More filters</span>
+              <span id="advanced-count" class="filter-count" hidden>0</span>
+              <span class="more-hint">Exact year, exclusions, countries, site ratings, votes</span>
+              <span class="more-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="advanced-grid">
+              <div class="field">
+                <label for="filter-year">Exact year</label>
+                <input id="filter-year" name="year" type="number" inputmode="numeric" min="1800" max="2200" step="1" placeholder="Any">
+              </div>
+              <div class="field">
+                <span class="field-label" id="exclude-genres-label">Exclude genres</span>
+                <div class="multi-select" id="filter-exclude-genres">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="exclude-genres-label">
+                    <span class="multi-value">Exclude none</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label" id="countries-label">Country</span>
+                <div class="multi-select" id="filter-countries" data-note="Production countries come from Kinopoisk recommendation cards.">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="countries-label">
+                    <span class="multi-value">Any country</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label" id="exclude-countries-label">Exclude countries</span>
+                <div class="multi-select" id="filter-exclude-countries" data-note="Production countries come from Kinopoisk recommendation cards.">
+                  <button type="button" class="multi-trigger" aria-haspopup="true" aria-expanded="false" aria-labelledby="exclude-countries-label">
+                    <span class="multi-value">Exclude none</span><span class="multi-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="multi-panel" hidden></div>
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">IMDb rating</span>
+                <div class="range-inputs">
+                  <input id="filter-imdb-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum IMDb rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-imdb-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum IMDb rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Kinopoisk rating</span>
+                <div class="range-inputs">
+                  <input id="filter-kp-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum Kinopoisk rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-kp-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum Kinopoisk rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Criticker PSI</span>
+                <div class="range-inputs">
+                  <input id="filter-psi-min" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Min" aria-label="Minimum Criticker PSI">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-psi-max" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Max" aria-label="Maximum Criticker PSI">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">MovieLens avg (0–5)</span>
+                <div class="range-inputs">
+                  <input id="filter-ml-min" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="Min" aria-label="Minimum MovieLens average rating">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-ml-max" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="Max" aria-label="Maximum MovieLens average rating">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">MyShows match %</span>
+                <div class="range-inputs">
+                  <input id="filter-ms-min" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Min" aria-label="Minimum MyShows match percent">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-ms-max" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="Max" aria-label="Maximum MyShows match percent">
+                </div>
+              </div>
+              <div class="field field-range">
+                <span class="field-label">Community score</span>
+                <div class="range-inputs">
+                  <input id="filter-quality-min" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Min" aria-label="Minimum community score">
+                  <span class="range-sep" aria-hidden="true">–</span>
+                  <input id="filter-quality-max" type="number" inputmode="decimal" min="0" max="10" step="0.1" placeholder="Max" aria-label="Maximum community score">
+                </div>
+              </div>
+              <div class="field field-votes">
+                <span class="field-label">Minimum votes</span>
+                <div class="votes-inputs">
+                  <select id="filter-votes-source" aria-label="Votes source">
+                    <option value="any">Any source</option>
+                    <option value="imdb">IMDb votes</option>
+                    <option value="movielens">MovieLens ratings</option>
+                    <option value="myshows">MyShows votes</option>
+                  </select>
+                  <input id="filter-min-votes" type="number" inputmode="numeric" min="0" max="1000000000" step="1" placeholder="Min" aria-label="Minimum votes">
+                </div>
+              </div>
+            </div>
+          </details>
         </form>
 
         <div class="results-bar">

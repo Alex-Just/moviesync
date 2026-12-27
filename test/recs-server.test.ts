@@ -67,9 +67,16 @@ function seed(): void {
         year: 1999,
         genres: ["Science Fiction", "Action"],
         signals: {
-          ml: ml("The Matrix"),
+          ml: { ...ml("The Matrix"), avg: 4.5, numRatings: 5000 },
           cr: { psi: 100 },
-          imdb: { rank: 1, tt: "tt0000001", title: "The Matrix", genres: [] },
+          imdb: {
+            rank: 1,
+            tt: "tt0000001",
+            title: "The Matrix",
+            rating: 8.7,
+            votes: 2_000_000,
+            genres: [],
+          },
         },
         score: 9.4,
         rankScore: 9.8,
@@ -82,8 +89,14 @@ function seed(): void {
         year: 1995,
         genres: ["Crime", "Drama"],
         signals: {
-          ml: ml("Heat"),
-          kp: { rank: 1, kpId: "1", title: "Heat" },
+          ml: { ...ml("Heat"), avg: 4.0, numRatings: 800 },
+          kp: {
+            rank: 1,
+            kpId: "1",
+            title: "Heat",
+            rating: 8.3,
+            countries: ["США"],
+          },
           lb: { slug: "heat", title: "Heat", score: 1, hits: [] },
         },
         score: 9.1,
@@ -107,7 +120,15 @@ function seed(): void {
         title: "100% Wolf",
         year: 2020,
         genres: ["Animation"],
-        signals: { kp: { rank: 5, kpId: "5", title: "100% Wolf" } },
+        signals: {
+          kp: {
+            rank: 5,
+            kpId: "5",
+            title: "100% Wolf",
+            rating: 6.5,
+            countries: ["Россия"],
+          },
+        },
         score: 7.5,
         rankScore: 7.5,
         quality: 7,
@@ -208,6 +229,15 @@ test("server binds loopback, exposes health/meta/profile", async () => {
   assert.equal(meta.totalRatings, 3);
   assert.equal((meta.sources as unknown[]).length, 6);
   assert.equal((meta.sourceStatuses as unknown[]).length, 1);
+  assert.deepEqual(meta.decades, [
+    { decade: 2020, count: 1 },
+    { decade: 2000, count: 1 },
+    { decade: 1990, count: 2 },
+  ]);
+  assert.deepEqual(meta.countries, [
+    { name: "Россия", count: 1 },
+    { name: "США", count: 1 },
+  ]);
 
   const profileRes = await get("/api/profile");
   assert.equal(profileRes.status, 200);
@@ -318,6 +348,58 @@ test("GET /api/recommendations applies query filters, sorts and pagination", asy
   assert.deepEqual(await ids("limit=2&offset=1"), ["tt0000002", "tt0000003"]);
   assert.deepEqual(await ids("limit=2&offset=99"), []);
 
+  // Multi-genre, exclusions, countries, year/decade, rating and vote filters.
+  assert.deepEqual(await ids("genres=crime,drama&genreMode=all"), [
+    "tt0000002",
+  ]);
+  assert.deepEqual(await ids("genres=science%20fiction,action&genreMode=any"), [
+    "tt0000001",
+  ]);
+  assert.deepEqual(
+    await ids("genres=science%20fiction&genres=action&genreMode=all"),
+    ["tt0000001"],
+  );
+  assert.deepEqual(await ids("excludeGenres=action"), [
+    "tt0000002",
+    "tt0000003",
+    "local:film:2020:abc",
+  ]);
+  assert.deepEqual(await ids(`countries=${encodeURIComponent("США")}`), [
+    "tt0000002",
+  ]);
+  assert.deepEqual(await ids(`countries=${encodeURIComponent("США,Россия")}`), [
+    "tt0000002",
+    "local:film:2020:abc",
+  ]);
+  assert.deepEqual(await ids(`excludeCountries=${encodeURIComponent("США")}`), [
+    "tt0000001",
+    "tt0000003",
+    "local:film:2020:abc",
+  ]);
+  assert.deepEqual(await ids("decade=1990"), ["tt0000001", "tt0000002"]);
+  assert.deepEqual(await ids("year=2006"), ["tt0000003"]);
+  assert.deepEqual(await ids("yearFrom=1995&yearTo=1999"), [
+    "tt0000001",
+    "tt0000002",
+  ]);
+  assert.deepEqual(await ids("minImdbRating=8.5"), ["tt0000001"]);
+  assert.deepEqual(await ids("minKpRating=8"), ["tt0000002"]);
+  assert.deepEqual(await ids("maxKpRating=7"), ["local:film:2020:abc"]);
+  assert.deepEqual(await ids("minCritickerPsi=98"), ["tt0000001"]);
+  assert.deepEqual(await ids("maxCritickerPsi=99"), ["tt0000003"]);
+  assert.deepEqual(await ids("minMlAvg=4.2"), ["tt0000001"]);
+  assert.deepEqual(await ids("minQuality=8.4"), ["tt0000001"]);
+  assert.deepEqual(await ids("minVotes=1000000"), ["tt0000001"]);
+  assert.deepEqual(await ids("minVotes=5000&votesSource=movielens"), [
+    "tt0000001",
+  ]);
+  assert.deepEqual(
+    await ids(
+      `countries=${encodeURIComponent("США")}&genres=Drama&decade=1990&type=film`,
+    ),
+    ["tt0000002"],
+  );
+
   const clamped = await get("/api/recommendations?limit=500");
   assert.equal(clamped.status, 200);
   const clampedBody = (await clamped.json()) as {
@@ -347,6 +429,35 @@ test("GET /api/recommendations rejects invalid query parameters with 400 JSON", 
     ["source=bogus", /Unknown source/],
     ["sourceMode=both", /sourceMode/],
     [`q=${"a".repeat(201)}`, /q must be at most/],
+    ["year=abc", /year/],
+    ["year=1700", /year/],
+    ["yearFrom=1700", /yearFrom/],
+    ["yearTo=abc", /yearTo/],
+    ["yearFrom=2000&yearTo=1990", /yearFrom must not exceed yearTo/],
+    ["decade=1995", /decade must be a multiple of 10/],
+    ["decade=1700", /decade/],
+    ["genreMode=both", /genreMode/],
+    [`excludeGenres=${"a".repeat(61)}`, /excludeGenres/],
+    [`countries=${"a".repeat(81)}`, /countries/],
+    [`excludeCountries=${"a".repeat(81)}`, /excludeCountries/],
+    ["minImdbRating=11", /minImdbRating/],
+    ["minImdbRating=abc", /minImdbRating/],
+    [
+      "minImdbRating=9&maxImdbRating=5",
+      /minImdbRating must not exceed maxImdbRating/,
+    ],
+    ["maxKpRating=11", /maxKpRating/],
+    ["minCritickerPsi=101", /minCritickerPsi/],
+    ["maxCritickerPsi=-1", /maxCritickerPsi/],
+    ["minMlAvg=6", /minMlAvg/],
+    ["maxMlAvg=abc", /maxMlAvg/],
+    ["minMsPercent=101", /minMsPercent/],
+    ["maxMsPercent=-1", /maxMsPercent/],
+    ["minQuality=11", /minQuality/],
+    ["minQuality=9&maxQuality=5", /minQuality must not exceed maxQuality/],
+    ["minVotes=abc", /minVotes/],
+    ["minVotes=-1", /minVotes/],
+    ["votesSource=letterboxd", /votesSource/],
   ];
   for (const [query, pattern] of cases) {
     const res = await get(`/api/recommendations?${query}`);
@@ -373,6 +484,11 @@ test("GET /api/titles/:id returns detail, 404 for unknown and 400 for malformed 
     ["imdb:10", "letterboxd:10"],
   );
   assert.equal(matrix.recommendation.score, 9.4);
+
+  const heatRes = await get("/api/titles/tt0000002");
+  assert.equal(heatRes.status, 200);
+  const heat = (await heatRes.json()) as { title: { countries?: string[] } };
+  assert.deepEqual(heat.title.countries, ["США"]);
 
   const localRes = await get(
     `/api/titles/${encodeURIComponent("local:film:2020:abc")}`,

@@ -100,7 +100,7 @@ Each refresh runs independent, bounded tasks and keeps the last good data when o
 | Ratings (all six sites) | Existing read adapters: Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens, MyShows | — |
 | MovieLens | Frontpage sections plus 3 all-time explore pages and 3 explore pages restricted to `minYear = current year − 5` (`hasRated=no`, sorted by prediction) | Search lookup by IMDb ID or title/year for candidates without a MovieLens signal (cached in `lookup_cache`) |
 | Criticker | Top 60 unrated-film cards carrying PSI on `/films/?ratings=unrated` (retained at most as PSI/lookup seeds unless another direct signal applies) | PSI search lookup (`/?type=films` or `/?type=tv&search=...`) for candidates without PSI, matched by normalized title and year (±1), cached including misses |
-| Kinopoisk | `/lists/movies/recommendation/` (up to 50 cards) | — |
+| Kinopoisk | `/lists/movies/recommendation/` (up to 50 cards, including production countries from each card's `Страна • жанр` line) | — |
 | IMDb | Rendered `what-to-watch/top-picks/` links (top 12) plus each title page's JSON-LD metadata | — |
 | MyShows | `recommendation.Get {count: 100}` using the session token obtained in memory from `/api/session` (never stored) | — |
 | Letterboxd | Similar Films pages for up to 10 of your top-rated (4.5–5★; normally all 5★) favorite films from your Letterboxd ratings, aggregated across favorites; favorites with no Nanocrowd similar-film data are skipped | — |
@@ -129,7 +129,9 @@ The base score is the weighted average of present signals (including quality and
 
 ### Web app
 
-- **Picks**: search by title or original title, type (All / Films / TV), year from/to, genre, minimum sources, min/max score, source-site chips with Any/All match mode, and sorting by best match, newest, oldest, community rating, most sources, or title A–Z. Results are paginated (24/48/96 per page) and every filter is kept in the URL so views can be bookmarked or shared. Clicking a card opens a detail dialog with poster, synopsis, score breakdown, per-site explanation, your ratings for that title, and external links.
+- **Picks**: search by title or original title, type (All / Films / TV), sorting (best match, newest, oldest, community rating, most sources, title A–Z), inclusive year from/to, decade, multi-select genres with Any/All match mode, minimum sources, and min/max match score. Source-site chips support Any/All match mode.
+- **More filters** (collapsible panel, opened automatically for deep links): exact year, exclude genres, country and exclude country (from Kinopoisk cards), and paired ranges for IMDb rating, Kinopoisk rating, Criticker PSI (0–100), MovieLens average (0–5), MyShows match % (0–100), and community score (0–10), plus a minimum votes input with a source selector (IMDb votes, MovieLens ratings, MyShows votes, or best of any source). Exact year, year range and decade clear each other when edited; inverted ranges show an inline message instead of querying. A badge on **More filters** counts active advanced filters. Range filters exclude titles that lack that signal.
+- Results are paginated (24/48/96 per page) and every filter is kept in the URL so views can be bookmarked or shared. Legacy `?after=&before=&genre=` links are migrated to inclusive `yearFrom`/`yearTo` and `genres` when loaded. Clicking a card opens a detail dialog with poster, synopsis, score breakdown, per-site explanation (including Kinopoisk production countries when known), your ratings for that title, and external links.
 - **Profile**: consolidated title and rating counts, average rating, film/TV split, ratings by site with averages, rating distribution, averages and counts by decade, plus the health of all 14 refresh tasks (ratings, feeds, lookups) with last success/attempt times and failure messages.
 
 ### JSON API
@@ -138,11 +140,21 @@ The same server exposes read-only JSON endpoints (GET only; invalid parameters r
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /api/recommendations` | Paginated picks. Query: `q`, `type=film\|tv`, `after`, `before` (exclusive years), `genre`, `source`/`sources` (repeatable or comma-separated site keys), `sourceMode=any\|all`, `minSources`, `minScore`, `maxScore`, `sort=score\|year_desc\|year_asc\|title\|community\|sources`, `limit` (1–100, default 50), `offset`. Response: `{ total, limit, offset, items }`. |
-| `GET /api/titles/:id` | Title metadata, per-site rating rows, and the recommendation record (signals + score breakdown inputs) when the title is a pick. `404` if unknown. |
+| `GET /api/recommendations` | Paginated picks. Query parameters are listed below. Response: `{ total, limit, offset, items }`. |
+| `GET /api/titles/:id` | Title metadata (including `countries` when known from Kinopoisk), per-site rating rows, and the recommendation record (signals + score breakdown inputs) when the title is a pick. `404` if unknown. |
 | `GET /api/profile` | Consolidated history profile: site counts/averages, kind counts, rating distribution, overall average, decades and kind+decade buckets. |
-| `GET /api/meta` | Counts, kind/genre/year ranges, per-site coverage, last refresh time, and all task statuses. |
+| `GET /api/meta` | Counts, kind/genre/year ranges, `decades` and `countries` counts, per-site coverage, last refresh time, and all task statuses. |
 | `GET /api/health` | `{ "ok": true }`. |
+
+`GET /api/recommendations` query parameters (invalid values return `400`):
+
+- **Paging/sort/search:** `q`, `type=film|tv`, `sort=score|year_desc|year_asc|title|community|sources`, `limit` (1–100, default 50), `offset`.
+- **Years:** `year` (exact), `yearFrom` and `yearTo` (inclusive), `decade` (multiple of 10, e.g. `1990` covers 1990–1999). Legacy `after`/`before` remain exclusive lower/upper bounds.
+- **Genres:** `genres` (repeatable or comma-separated; `genre` is accepted as a legacy alias) with `genreMode=any|all` (default `any`), plus `excludeGenres`.
+- **Countries:** `countries` and `excludeCountries` (repeatable or comma-separated names from `/api/meta`, sourced from Kinopoisk cards). Multiple included countries match any listed country.
+- **Ratings (paired min/max):** `minImdbRating`/`maxImdbRating` (0–10), `minKpRating`/`maxKpRating` (0–10), `minCritickerPsi`/`maxCritickerPsi` (0–100), `minMlAvg`/`maxMlAvg` (0–5), `minMsPercent`/`maxMsPercent` (0–100), `minQuality`/`maxQuality` (0–10). Titles missing that signal are excluded when the range is set.
+- **Votes:** `minVotes` (integer) with `votesSource=any|imdb|movielens|myshows` (default `any`, which compares the best available count among IMDb votes, MovieLens ratings, and MyShows votes).
+- **Recommendation sources and match score:** `source`/`sources` (repeatable or comma-separated site keys), `sourceMode=any|all`, `minSources`, `minScore`/`maxScore` (0–10).
 
 Site keys for `source` filters are `movielens`, `criticker`, `kinopoisk`, `imdb`, `myshows`, and `letterboxd`.
 

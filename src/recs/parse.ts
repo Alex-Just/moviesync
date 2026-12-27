@@ -241,17 +241,42 @@ export function parseKinopoiskRecommendationsHtml(html: string): KpFeedItem[] {
       if (
         /[A-Za-z]/.test(candidate) &&
         !/^(?:\d{4}|,)/.test(candidate) &&
+        !candidate.includes("•") &&
         !/Режиссёр|В ролях|Россия|США|Великобритания/.test(candidate)
       ) {
         originalTitle = candidate.replace(/,$/, "").trim();
       }
     }
     let year: number | undefined;
+    let countries: string[] | undefined;
     for (let i = 1; i < lines.length; i += 1) {
-      const match = /\b(18|19|20)\d{2}\b/.exec(lines[i]!);
-      if (match) {
-        year = Number(match[0]);
-        break;
+      const line = lines[i]!;
+      if (year === undefined) {
+        const match = /\b(18|19|20)\d{2}\b/.exec(line);
+        if (match) year = Number(match[0]);
+      }
+      if (countries === undefined) {
+        const bullet = line.indexOf("•");
+        if (bullet > 0) {
+          const head = line.slice(0, bullet).trim();
+          if (
+            head !== "" &&
+            !/^[\d,]/.test(head) &&
+            !/Режиссёр|В ролях|Рейтинг/i.test(head)
+          ) {
+            const parsed = head
+              .split(",")
+              .map((part) => part.trim())
+              .filter(
+                (part) =>
+                  part.length > 1 &&
+                  part.length <= 40 &&
+                  !/[0-9•:]/.test(part) &&
+                  /[A-Za-zА-Яа-яЁё]/.test(part),
+              );
+            if (parsed.length > 0) countries = parsed;
+          }
+        }
       }
     }
     const ratingMatch = /Рейтинг Кинопоиска\s*([0-9]+(?:\.[0-9]+)?)/i.exec(
@@ -268,6 +293,7 @@ export function parseKinopoiskRecommendationsHtml(html: string): KpFeedItem[] {
     if (originalTitle) item.originalTitle = originalTitle;
     if (year !== undefined) item.year = year;
     if (rating !== undefined && Number.isFinite(rating)) item.rating = rating;
+    if (countries) item.countries = countries;
     items.push(item);
   }
   return items;

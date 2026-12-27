@@ -72,6 +72,7 @@ export interface KpSignal {
   kpId: string;
   title: string;
   rating?: number;
+  countries?: string[];
   url?: string;
 }
 
@@ -135,6 +136,7 @@ export interface RecTitleMeta {
   kind: RecKind;
   imdbId?: string;
   genres: string[];
+  countries?: string[];
   plot: string;
   posterUrl?: string;
   runtime?: number;
@@ -185,6 +187,7 @@ export interface KpFeedItem {
   year?: number;
   kind: RecKind;
   rating?: number;
+  countries?: string[];
   url?: string;
 }
 
@@ -336,12 +339,46 @@ export type RecSort =
   | "community"
   | "sources";
 
+export type VotesSource = "any" | "imdb" | "movielens" | "myshows";
+
 export interface RecommendationsQuery {
   q?: string;
   kind?: RecKind;
+  /** Exclusive lower year bound (legacy). */
   after?: number;
+  /** Exclusive upper year bound (legacy). */
   before?: number;
+  /** Exact production year. */
+  year?: number;
+  /** Inclusive lower year bound. */
+  yearFrom?: number;
+  /** Inclusive upper year bound. */
+  yearTo?: number;
+  /** Decade start, e.g. 1990 for 1990–1999. */
+  decade?: number;
+  /** Legacy single-genre include filter. */
   genre?: string;
+  /** Multi-genre include filter, matched case-insensitively. */
+  genres?: string[];
+  genreMode?: "any" | "all";
+  excludeGenres?: string[];
+  /** Production countries from Kinopoisk cards; any listed country matches. */
+  countries?: string[];
+  excludeCountries?: string[];
+  minImdbRating?: number;
+  maxImdbRating?: number;
+  minKpRating?: number;
+  maxKpRating?: number;
+  minCritickerPsi?: number;
+  maxCritickerPsi?: number;
+  minMlAvg?: number;
+  maxMlAvg?: number;
+  minMsPercent?: number;
+  maxMsPercent?: number;
+  minQuality?: number;
+  maxQuality?: number;
+  minVotes?: number;
+  votesSource?: VotesSource;
   sources?: RecSite[];
   sourceMode?: "any" | "all";
   minSources?: number;

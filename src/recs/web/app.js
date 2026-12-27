@@ -24,22 +24,107 @@ const SORT_LABELS = {
   sources: "most sources",
 };
 
-const DEFAULT_STATE = {
-  view: "picks",
-  q: "",
-  type: "",
-  after: "",
-  before: "",
-  genre: "",
-  sources: [],
-  sourceMode: "any",
-  minSources: "",
-  minScore: "",
-  maxScore: "",
-  sort: "score",
-  page: 1,
-  limit: 24,
-};
+const VOTES_SOURCES = ["any", "imdb", "movielens", "myshows"];
+
+const RANGE_FILTERS = [
+  {
+    key: "ImdbRating",
+    label: "IMDb rating",
+    minId: "filter-imdb-min",
+    maxId: "filter-imdb-max",
+    min: 0,
+    max: 10,
+  },
+  {
+    key: "KpRating",
+    label: "Kinopoisk rating",
+    minId: "filter-kp-min",
+    maxId: "filter-kp-max",
+    min: 0,
+    max: 10,
+  },
+  {
+    key: "CritickerPsi",
+    label: "Criticker PSI",
+    minId: "filter-psi-min",
+    maxId: "filter-psi-max",
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "MlAvg",
+    label: "MovieLens avg",
+    minId: "filter-ml-min",
+    maxId: "filter-ml-max",
+    min: 0,
+    max: 5,
+  },
+  {
+    key: "MsPercent",
+    label: "MyShows match %",
+    minId: "filter-ms-min",
+    maxId: "filter-ms-max",
+    min: 0,
+    max: 100,
+  },
+  {
+    key: "Quality",
+    label: "Community score",
+    minId: "filter-quality-min",
+    maxId: "filter-quality-max",
+    min: 0,
+    max: 10,
+  },
+];
+
+const MULTI_SELECT_CONFIGS = [
+  { id: "filter-genres", stateKey: "genres", placeholder: "Any genre" },
+  {
+    id: "filter-exclude-genres",
+    stateKey: "excludeGenres",
+    placeholder: "Exclude none",
+  },
+  { id: "filter-countries", stateKey: "countries", placeholder: "Any country" },
+  {
+    id: "filter-exclude-countries",
+    stateKey: "excludeCountries",
+    placeholder: "Exclude none",
+  },
+];
+
+function buildDefaultState() {
+  const base = {
+    view: "picks",
+    q: "",
+    type: "",
+    year: "",
+    yearFrom: "",
+    yearTo: "",
+    decade: "",
+    genres: [],
+    genreMode: "any",
+    excludeGenres: [],
+    countries: [],
+    excludeCountries: [],
+    sources: [],
+    sourceMode: "any",
+    minSources: "",
+    minScore: "",
+    maxScore: "",
+    minVotes: "",
+    votesSource: "any",
+    sort: "score",
+    page: 1,
+    limit: 24,
+  };
+  for (const range of RANGE_FILTERS) {
+    base[`min${range.key}`] = "";
+    base[`max${range.key}`] = "";
+  }
+  return base;
+}
+
+const DEFAULT_STATE = buildDefaultState();
 
 const reduceMotion = window.matchMedia(
   "(prefers-reduced-motion: reduce)",
@@ -58,12 +143,18 @@ const els = {
   qInput: document.getElementById("filter-q"),
   typeButtons: Array.from(document.querySelectorAll("[data-type]")),
   sortSelect: document.getElementById("filter-sort"),
-  afterInput: document.getElementById("filter-after"),
-  beforeInput: document.getElementById("filter-before"),
-  genreSelect: document.getElementById("filter-genre"),
+  yearInput: document.getElementById("filter-year"),
+  yearFromInput: document.getElementById("filter-year-from"),
+  yearToInput: document.getElementById("filter-year-to"),
+  decadeSelect: document.getElementById("filter-decade"),
+  genreModeButtons: Array.from(document.querySelectorAll("[data-genre-mode]")),
   minSourcesSelect: document.getElementById("filter-min-sources"),
   minScoreInput: document.getElementById("filter-min-score"),
   maxScoreInput: document.getElementById("filter-max-score"),
+  votesSourceSelect: document.getElementById("filter-votes-source"),
+  minVotesInput: document.getElementById("filter-min-votes"),
+  advancedFilters: document.getElementById("advanced-filters"),
+  advancedCount: document.getElementById("advanced-count"),
   sourceChips: Array.from(document.querySelectorAll(".source-chip")),
   sourceModeButtons: Array.from(
     document.querySelectorAll("[data-source-mode]"),
@@ -96,7 +187,22 @@ const els = {
   detailClose: document.getElementById("detail-close"),
 };
 
-let state = { ...DEFAULT_STATE, sources: [] };
+const multiSelects = MULTI_SELECT_CONFIGS.map((config) => {
+  const root = document.getElementById(config.id);
+  return {
+    ...config,
+    root,
+    trigger: root.querySelector(".multi-trigger"),
+    panel: root.querySelector(".multi-panel"),
+  };
+});
+const rangeInputs = RANGE_FILTERS.map((range) => ({
+  ...range,
+  minEl: document.getElementById(range.minId),
+  maxEl: document.getElementById(range.maxId),
+}));
+
+let state = buildDefaultState();
 let meta = null;
 let currentPage = null;
 let activeRequest = 0;
@@ -295,32 +401,114 @@ function validScore(raw) {
     : undefined;
 }
 
+function validNumberInRange(raw, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === "")
+    return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min && value <= max
+    ? value
+    : undefined;
+}
+
+function validDecade(raw) {
+  if (raw === null || raw === undefined || !/^\d{4}$/.test(String(raw).trim()))
+    return undefined;
+  const value = Number(raw);
+  return value >= 1800 && value <= 2190 && value % 10 === 0 ? value : undefined;
+}
+
+function validVotes(raw) {
+  if (raw === null || raw === undefined || !/^\d+$/.test(String(raw).trim()))
+    return undefined;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
+    ? value
+    : undefined;
+}
+
 function trimNumber(raw) {
   return String(Number(raw));
 }
 
+function readListParam(params, keys, maxLength = 80) {
+  const values = [];
+  for (const key of keys) {
+    for (const raw of params.getAll(key)) {
+      for (const part of raw.split(",")) {
+        const value = part.trim().slice(0, maxLength);
+        if (value === "") continue;
+        if (!values.some((item) => item.toLowerCase() === value.toLowerCase()))
+          values.push(value);
+      }
+    }
+  }
+  return values.slice(0, 40);
+}
+
 function readStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  const next = { ...DEFAULT_STATE, sources: [] };
+  const next = buildDefaultState();
   next.view = params.get("view") === "profile" ? "profile" : "picks";
   next.q = (params.get("q") ?? "").trim().slice(0, 200);
   const type = params.get("type");
   if (type === "film" || type === "tv") next.type = type;
-  const after = validYear(params.get("after"));
-  if (after !== undefined) next.after = String(after);
-  const before = validYear(params.get("before"));
-  if (before !== undefined) next.before = String(before);
-  next.genre = (params.get("genre") ?? "").trim().slice(0, 60);
-  const sources = [];
-  for (const key of ["source", "sources"]) {
-    for (const raw of params.getAll(key)) {
-      for (const part of raw.split(",")) {
-        const site = part.trim().toLowerCase();
-        if (SITE_META[site] && !sources.includes(site)) sources.push(site);
-      }
-    }
+
+  const year = validYear(params.get("year"));
+  if (year !== undefined) next.year = String(year);
+  // Migrate legacy exclusive after/before links to inclusive yearFrom/yearTo.
+  let yearFrom = validYear(params.get("yearFrom"));
+  const legacyAfter = validYear(params.get("after"));
+  if (yearFrom === undefined && legacyAfter !== undefined && legacyAfter < 2200)
+    yearFrom = legacyAfter + 1;
+  if (yearFrom !== undefined) next.yearFrom = String(yearFrom);
+  let yearTo = validYear(params.get("yearTo"));
+  const legacyBefore = validYear(params.get("before"));
+  if (yearTo === undefined && legacyBefore !== undefined && legacyBefore > 1800)
+    yearTo = legacyBefore - 1;
+  if (yearTo !== undefined) next.yearTo = String(yearTo);
+  const decade = validDecade(params.get("decade"));
+  if (decade !== undefined) next.decade = String(decade);
+
+  next.genres = readListParam(params, ["genres", "genre"], 60);
+  next.genreMode = params.get("genreMode") === "all" ? "all" : "any";
+  next.excludeGenres = readListParam(
+    params,
+    ["excludeGenres", "excludeGenre"],
+    60,
+  );
+  next.countries = readListParam(params, ["countries", "country"], 80);
+  next.excludeCountries = readListParam(
+    params,
+    ["excludeCountries", "excludeCountry"],
+    80,
+  );
+
+  for (const range of RANGE_FILTERS) {
+    const minValue = validNumberInRange(
+      params.get(`min${range.key}`),
+      range.min,
+      range.max,
+    );
+    let maxValue = validNumberInRange(
+      params.get(`max${range.key}`),
+      range.min,
+      range.max,
+    );
+    if (minValue !== undefined && maxValue !== undefined && minValue > maxValue)
+      maxValue = undefined;
+    if (minValue !== undefined) next[`min${range.key}`] = trimNumber(minValue);
+    if (maxValue !== undefined) next[`max${range.key}`] = trimNumber(maxValue);
   }
-  next.sources = sources;
+  const minVotes = validVotes(params.get("minVotes"));
+  if (minVotes !== undefined) next.minVotes = String(minVotes);
+  const votesSource = params.get("votesSource");
+  if (votesSource && VOTES_SOURCES.includes(votesSource))
+    next.votesSource = votesSource;
+
+  const sources = readListParam(params, ["source", "sources"], 20).map((site) =>
+    site.toLowerCase(),
+  );
+  next.sources = sources.filter((site) => SITE_META[site]);
   next.sourceMode = params.get("sourceMode") === "all" ? "all" : "any";
   const minSources = params.get("minSources");
   if (minSources !== null && /^[0-6]$/.test(minSources.trim()))
@@ -343,14 +531,31 @@ function stateToSearchParams() {
   if (state.view === "profile") params.set("view", "profile");
   if (state.q) params.set("q", state.q);
   if (state.type) params.set("type", state.type);
-  if (state.after) params.set("after", state.after);
-  if (state.before) params.set("before", state.before);
-  if (state.genre) params.set("genre", state.genre);
+  if (state.year) params.set("year", state.year);
+  if (state.yearFrom) params.set("yearFrom", state.yearFrom);
+  if (state.yearTo) params.set("yearTo", state.yearTo);
+  if (state.decade) params.set("decade", state.decade);
+  for (const genre of state.genres) params.append("genres", genre);
+  if (state.genres.length > 0 && state.genreMode === "all")
+    params.set("genreMode", "all");
+  for (const genre of state.excludeGenres)
+    params.append("excludeGenres", genre);
+  for (const country of state.countries) params.append("countries", country);
+  for (const country of state.excludeCountries)
+    params.append("excludeCountries", country);
   for (const site of state.sources) params.append("source", site);
   if (state.sourceMode === "all") params.set("sourceMode", "all");
   if (state.minSources) params.set("minSources", state.minSources);
   if (state.minScore) params.set("minScore", state.minScore);
   if (state.maxScore) params.set("maxScore", state.maxScore);
+  for (const range of RANGE_FILTERS) {
+    if (state[`min${range.key}`])
+      params.set(`min${range.key}`, state[`min${range.key}`]);
+    if (state[`max${range.key}`])
+      params.set(`max${range.key}`, state[`max${range.key}`]);
+  }
+  if (state.minVotes) params.set("minVotes", state.minVotes);
+  if (state.votesSource !== "any") params.set("votesSource", state.votesSource);
   if (state.sort !== "score") params.set("sort", state.sort);
   if (state.page > 1) params.set("page", String(state.page));
   if (state.limit !== DEFAULT_STATE.limit)
@@ -369,15 +574,32 @@ function apiParamsFromState() {
   const params = new URLSearchParams();
   if (state.q) params.set("q", state.q);
   if (state.type) params.set("type", state.type);
-  if (state.after) params.set("after", state.after);
-  if (state.before) params.set("before", state.before);
-  if (state.genre) params.set("genre", state.genre);
+  if (state.year) params.set("year", state.year);
+  if (state.yearFrom) params.set("yearFrom", state.yearFrom);
+  if (state.yearTo) params.set("yearTo", state.yearTo);
+  if (state.decade) params.set("decade", state.decade);
+  for (const genre of state.genres) params.append("genres", genre);
+  if (state.genres.length > 0 && state.genreMode === "all")
+    params.set("genreMode", "all");
+  for (const genre of state.excludeGenres)
+    params.append("excludeGenres", genre);
+  for (const country of state.countries) params.append("countries", country);
+  for (const country of state.excludeCountries)
+    params.append("excludeCountries", country);
   for (const site of state.sources) params.append("source", site);
   if (state.sources.length > 0 && state.sourceMode === "all")
     params.set("sourceMode", "all");
   if (state.minSources) params.set("minSources", state.minSources);
   if (state.minScore) params.set("minScore", state.minScore);
   if (state.maxScore) params.set("maxScore", state.maxScore);
+  for (const range of RANGE_FILTERS) {
+    if (state[`min${range.key}`])
+      params.set(`min${range.key}`, state[`min${range.key}`]);
+    if (state[`max${range.key}`])
+      params.set(`max${range.key}`, state[`max${range.key}`]);
+  }
+  if (state.minVotes) params.set("minVotes", state.minVotes);
+  if (state.votesSource !== "any") params.set("votesSource", state.votesSource);
   if (state.sort !== "score") params.set("sort", state.sort);
   params.set("limit", String(state.limit));
   params.set("offset", String((state.page - 1) * state.limit));
@@ -388,15 +610,63 @@ function hasActiveFilters() {
   return Boolean(
     state.q ||
       state.type ||
-      state.after ||
-      state.before ||
-      state.genre ||
+      state.year ||
+      state.yearFrom ||
+      state.yearTo ||
+      state.decade ||
+      state.genres.length > 0 ||
+      state.excludeGenres.length > 0 ||
+      state.countries.length > 0 ||
+      state.excludeCountries.length > 0 ||
       state.sources.length > 0 ||
       state.minSources ||
       state.minScore ||
       state.maxScore ||
+      state.minVotes ||
+      state.votesSource !== "any" ||
+      RANGE_FILTERS.some(
+        (range) => state[`min${range.key}`] || state[`max${range.key}`],
+      ) ||
       state.sort !== "score",
   );
+}
+
+function advancedFilterCount() {
+  let count = 0;
+  if (state.year) count += 1;
+  if (state.excludeGenres.length > 0) count += 1;
+  if (state.countries.length > 0) count += 1;
+  if (state.excludeCountries.length > 0) count += 1;
+  for (const range of RANGE_FILTERS) {
+    if (state[`min${range.key}`] || state[`max${range.key}`]) count += 1;
+  }
+  if (state.minVotes || state.votesSource !== "any") count += 1;
+  return count;
+}
+
+function clientValidationError() {
+  if (
+    state.yearFrom &&
+    state.yearTo &&
+    Number(state.yearFrom) > Number(state.yearTo)
+  ) {
+    return "Year from can't be later than Year to.";
+  }
+  if (
+    state.minScore &&
+    state.maxScore &&
+    Number(state.minScore) > Number(state.maxScore)
+  ) {
+    return "Min score can't be higher than Max score.";
+  }
+  for (const range of RANGE_FILTERS) {
+    const minValue = state[`min${range.key}`];
+    const maxValue = state[`max${range.key}`];
+    if (minValue && maxValue && Number(minValue) > Number(maxValue)) {
+      return `Minimum ${range.label} can't be higher than maximum.`;
+    }
+  }
+  return null;
 }
 
 /* ---------- API ---------- */
@@ -440,18 +710,64 @@ function readControls() {
   state.sort = SORTS.includes(els.sortSelect.value)
     ? els.sortSelect.value
     : "score";
-  const after = validYear(els.afterInput.value);
-  state.after = after !== undefined ? String(after) : "";
-  const before = validYear(els.beforeInput.value);
-  state.before = before !== undefined ? String(before) : "";
+
+  const yearValue = (raw) => {
+    const value = validYear(raw);
+    return value !== undefined ? String(value) : "";
+  };
+  state.year = yearValue(els.yearInput.value);
+  state.yearFrom = yearValue(els.yearFromInput.value);
+  state.yearTo = yearValue(els.yearToInput.value);
+  const decade = validDecade(els.decadeSelect.value);
+  state.decade = decade !== undefined ? String(decade) : "";
+
+  for (const cfg of multiSelects) {
+    state[cfg.stateKey] = Array.from(
+      cfg.root.querySelectorAll('.multi-panel input[type="checkbox"]:checked'),
+    ).map((input) => input.value);
+  }
+  const activeGenreMode = els.genreModeButtons.find((button) =>
+    button.classList.contains("is-active"),
+  );
+  state.genreMode =
+    activeGenreMode && activeGenreMode.dataset.genreMode === "all"
+      ? "all"
+      : "any";
+
   const minScore = validScore(els.minScoreInput.value);
   state.minScore = minScore !== undefined ? trimNumber(minScore) : "";
   const maxScore = validScore(els.maxScoreInput.value);
   state.maxScore = maxScore !== undefined ? trimNumber(maxScore) : "";
-  state.genre = els.genreSelect.value;
   state.minSources = /^[0-6]$/.test(els.minSourcesSelect.value)
     ? els.minSourcesSelect.value
     : "";
+
+  for (const range of rangeInputs) {
+    const minValue = validNumberInRange(
+      range.minEl.value,
+      range.min,
+      range.max,
+    );
+    range.minEl.dataset.invalid =
+      range.minEl.value.trim() !== "" && minValue === undefined ? "true" : "";
+    state[`min${range.key}`] =
+      minValue !== undefined ? trimNumber(minValue) : "";
+    const maxValue = validNumberInRange(
+      range.maxEl.value,
+      range.min,
+      range.max,
+    );
+    range.maxEl.dataset.invalid =
+      range.maxEl.value.trim() !== "" && maxValue === undefined ? "true" : "";
+    state[`max${range.key}`] =
+      maxValue !== undefined ? trimNumber(maxValue) : "";
+  }
+  const minVotes = validVotes(els.minVotesInput.value);
+  state.minVotes = minVotes !== undefined ? String(minVotes) : "";
+  state.votesSource = VOTES_SOURCES.includes(els.votesSourceSelect.value)
+    ? els.votesSourceSelect.value
+    : "any";
+
   state.sources = els.sourceChips
     .filter((button) => button.classList.contains("is-active"))
     .map((button) => button.dataset.source);
@@ -459,6 +775,74 @@ function readControls() {
     button.classList.contains("is-active"),
   );
   state.sourceMode = activeMode ? activeMode.dataset.sourceMode : "any";
+}
+
+function multiSummary(cfg, values) {
+  if (values.length === 0) return cfg.placeholder;
+  if (values.length === 1) return values[0];
+  if (values.length === 2) return `${values[0]} +1`;
+  return `${values.length} selected`;
+}
+
+function syncMultiSelect(cfg) {
+  const values = state[cfg.stateKey] ?? [];
+  const lower = new Set(values.map((value) => value.toLowerCase()));
+  for (const box of cfg.root.querySelectorAll(
+    '.multi-panel input[type="checkbox"]',
+  )) {
+    box.checked = lower.has(box.value.toLowerCase());
+  }
+  cfg.root.classList.toggle("has-value", values.length > 0);
+  const textEl = cfg.trigger.querySelector(".multi-value");
+  if (textEl) textEl.textContent = multiSummary(cfg, values);
+  cfg.trigger.title = values.length > 0 ? values.join(", ") : cfg.placeholder;
+}
+
+function populateMultiSelect(cfg, options, emptyText) {
+  const selected = state[cfg.stateKey] ?? [];
+  const seen = new Set();
+  const shown = [];
+  for (const option of options) {
+    if (!option || typeof option.name !== "string" || option.name.trim() === "")
+      continue;
+    const key = option.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    shown.push({
+      name: option.name,
+      count: typeof option.count === "number" ? option.count : null,
+    });
+  }
+  for (const value of selected) {
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    shown.push({ name: value, count: null });
+  }
+  const fragment = document.createDocumentFragment();
+  if (shown.length === 0) {
+    fragment.appendChild(h("p", { class: "multi-empty", text: emptyText }));
+  }
+  for (const option of shown) {
+    fragment.appendChild(
+      h("label", { class: "multi-option" }, [
+        h("input", { attrs: { type: "checkbox", value: option.name } }),
+        h("span", { class: "multi-option-name", text: option.name }),
+        h("span", {
+          class: "multi-option-count",
+          text: option.count === null ? "—" : fmtNumber(option.count),
+        }),
+      ]),
+    );
+  }
+  if (cfg.root.dataset.note) {
+    fragment.appendChild(
+      h("p", { class: "multi-note", text: cfg.root.dataset.note }),
+    );
+  }
+  cfg.panel.replaceChildren(fragment);
+  cfg.trigger.disabled = shown.length === 0;
+  syncMultiSelect(cfg);
 }
 
 function syncControls() {
@@ -469,26 +853,40 @@ function syncControls() {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
   els.sortSelect.value = state.sort;
-  els.afterInput.value = state.after;
-  els.beforeInput.value = state.before;
-  els.minSourcesSelect.value = state.minSources;
-  els.minScoreInput.value = state.minScore;
-  els.maxScoreInput.value = state.maxScore;
-  // If a genre from the URL is not in the select yet, keep it as a temporary option.
+  els.yearInput.value = state.year;
+  els.yearFromInput.value = state.yearFrom;
+  els.yearToInput.value = state.yearTo;
   if (
-    state.genre &&
-    !Array.from(els.genreSelect.options).some(
-      (option) => option.value === state.genre,
+    state.decade &&
+    !Array.from(els.decadeSelect.options).some(
+      (option) => option.value === state.decade,
     )
   ) {
-    els.genreSelect.appendChild(
+    els.decadeSelect.appendChild(
       h("option", {
-        attrs: { value: state.genre },
-        text: `${state.genre} (0)`,
+        attrs: { value: state.decade },
+        text: `${state.decade}s (0)`,
       }),
     );
   }
-  els.genreSelect.value = state.genre;
+  els.decadeSelect.value = state.decade;
+  els.genreModeButtons.forEach((button) => {
+    const active = button.dataset.genreMode === state.genreMode;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  for (const cfg of multiSelects) syncMultiSelect(cfg);
+  els.minSourcesSelect.value = state.minSources;
+  els.minScoreInput.value = state.minScore;
+  els.maxScoreInput.value = state.maxScore;
+  for (const range of rangeInputs) {
+    range.minEl.value = state[`min${range.key}`];
+    range.maxEl.value = state[`max${range.key}`];
+    range.minEl.dataset.invalid = "";
+    range.maxEl.dataset.invalid = "";
+  }
+  els.minVotesInput.value = state.minVotes;
+  els.votesSourceSelect.value = state.votesSource;
   els.sourceChips.forEach((button) => {
     const active = state.sources.includes(button.dataset.source);
     button.classList.toggle("is-active", active);
@@ -501,6 +899,9 @@ function syncControls() {
   });
   els.limitSelect.value = String(state.limit);
   els.resetButton.hidden = !hasActiveFilters();
+  const advancedCount = advancedFilterCount();
+  els.advancedCount.hidden = advancedCount === 0;
+  els.advancedCount.textContent = String(advancedCount);
 }
 
 function applyControls(mode = "push") {
@@ -520,13 +921,14 @@ function commitStateChange(mode = "push") {
 }
 
 function resetFilters() {
-  state = {
-    ...DEFAULT_STATE,
-    view: state.view,
-    limit: state.limit,
-    sources: [],
-  };
+  const previousView = state.view;
+  const previousLimit = state.limit;
+  state = buildDefaultState();
+  state.view = previousView;
+  state.limit = previousLimit;
   window.clearTimeout(searchTimer);
+  closeAllMultiPanels();
+  els.advancedFilters.open = false;
   syncControls();
   syncUrl("push");
   hideError();
@@ -554,6 +956,47 @@ async function loadMeta() {
   renderMeta();
 }
 
+function populateFilterOptions() {
+  const genres = Array.isArray(meta?.genres) ? meta.genres : [];
+  const countries = Array.isArray(meta?.countries) ? meta.countries : [];
+  const decades = Array.isArray(meta?.decades) ? meta.decades : [];
+  const byKey = new Map(multiSelects.map((cfg) => [cfg.stateKey, cfg]));
+  populateMultiSelect(byKey.get("genres"), genres, "No genres available yet.");
+  populateMultiSelect(
+    byKey.get("excludeGenres"),
+    genres,
+    "No genres available yet.",
+  );
+  const emptyCountry =
+    "No country data yet — run moviesync recs refresh to load Kinopoisk countries.";
+  populateMultiSelect(byKey.get("countries"), countries, emptyCountry);
+  populateMultiSelect(byKey.get("excludeCountries"), countries, emptyCountry);
+  const currentDecade = state.decade;
+  const options = [h("option", { attrs: { value: "" }, text: "Any decade" })];
+  for (const entry of decades) {
+    options.push(
+      h("option", {
+        attrs: { value: String(entry.decade) },
+        text: `${entry.decade}s (${fmtNumber(entry.count)})`,
+      }),
+    );
+  }
+  if (
+    currentDecade &&
+    !decades.some((entry) => String(entry.decade) === currentDecade)
+  ) {
+    options.push(
+      h("option", {
+        attrs: { value: currentDecade },
+        text: `${currentDecade}s (0)`,
+      }),
+    );
+  }
+  els.decadeSelect.replaceChildren(...options);
+  els.decadeSelect.value = currentDecade;
+  if (els.decadeSelect.value !== currentDecade) els.decadeSelect.value = "";
+}
+
 function renderMeta() {
   if (!meta) return;
   els.statPicks.textContent = fmtNumber(meta.totalRecommendations ?? 0);
@@ -573,26 +1016,36 @@ function renderMeta() {
       "Run moviesync recs refresh to build your recommendations";
   }
   els.refreshStamp.classList.toggle("has-failures", failed > 0);
+  populateFilterOptions();
+  syncControls();
+}
 
-  const current = state.genre;
-  const genres = Array.isArray(meta.genres) ? meta.genres : [];
-  const first = h("option", { attrs: { value: "" }, text: "Any genre" });
-  els.genreSelect.replaceChildren(first);
-  for (const genre of genres) {
-    els.genreSelect.appendChild(
-      h("option", {
-        attrs: { value: genre.name },
-        text: `${genre.name} (${genre.count})`,
-      }),
-    );
+/* ---------- Multi-select dropdowns ---------- */
+
+function closeMultiPanel(cfg) {
+  cfg.panel.hidden = true;
+  cfg.trigger.setAttribute("aria-expanded", "false");
+}
+
+function closeAllMultiPanels(except) {
+  for (const cfg of multiSelects) {
+    if (cfg === except) continue;
+    closeMultiPanel(cfg);
   }
-  if (current && !genres.some((genre) => genre.name === current)) {
-    els.genreSelect.appendChild(
-      h("option", { attrs: { value: current }, text: `${current} (0)` }),
-    );
+}
+
+function openMultiPanel(cfg) {
+  if (cfg.trigger.disabled) return;
+  closeAllMultiPanels(cfg);
+  cfg.panel.hidden = false;
+  cfg.trigger.setAttribute("aria-expanded", "true");
+  cfg.panel.classList.remove("align-right");
+  if (cfg.panel.getBoundingClientRect().right > window.innerWidth - 10) {
+    cfg.panel.classList.add("align-right");
   }
-  els.genreSelect.value = current;
-  if (els.genreSelect.value !== current) els.genreSelect.value = "";
+  if (cfg.panel.getBoundingClientRect().left < 10) {
+    cfg.panel.classList.remove("align-right");
+  }
 }
 
 /* ---------- Recommendations ---------- */
@@ -908,6 +1361,19 @@ async function loadRecommendations() {
   if (state.view !== "picks") return;
   const requestId = ++activeRequest;
   els.errorBanner.hidden = true;
+  const validationError = clientValidationError();
+  if (validationError) {
+    els.cards.classList.remove("is-loading");
+    els.cards.setAttribute("aria-busy", "false");
+    if (!currentPage) {
+      els.cards.replaceChildren();
+      els.emptyState.hidden = true;
+      els.resultSummary.textContent = "No picks";
+      els.pagination.hidden = true;
+    }
+    showError(validationError);
+    return;
+  }
   els.emptyState.hidden = true;
   els.cards.classList.add("is-loading");
   els.cards.setAttribute("aria-busy", "true");
@@ -1015,7 +1481,7 @@ function signalCards(signals) {
         ]),
         h("p", {
           class: "signal-note",
-          text: `In your Kinopoisk recommendation list${typeof kp.rating === "number" ? ` · KP rating ${fmtScore(kp.rating)}` : ""}.`,
+          text: `In your Kinopoisk recommendation list${typeof kp.rating === "number" ? ` · KP rating ${fmtScore(kp.rating)}` : ""}${Array.isArray(kp.countries) && kp.countries.length > 0 ? ` · ${kp.countries.join(", ")}` : ""}.`,
         }),
       ]),
     );
@@ -1137,6 +1603,15 @@ function renderDetail(detail) {
   facts.push(h("span", { class: "fact-chip", text: kindLabel(title.kind) }));
   const runtime = runtimeText(title.runtime);
   if (runtime) facts.push(h("span", { class: "fact-chip", text: runtime }));
+  const countries =
+    Array.isArray(title.countries) && title.countries.length > 0
+      ? title.countries
+      : Array.isArray(signals.kp?.countries)
+        ? signals.kp.countries
+        : [];
+  if (countries.length > 0) {
+    facts.push(h("span", { class: "fact-chip", text: countries.join(", ") }));
+  }
   if (title.imdbId)
     facts.push(h("span", { class: "fact-chip", text: title.imdbId }));
 
@@ -1691,7 +2166,6 @@ function bindEvents() {
 
   for (const select of [
     els.sortSelect,
-    els.genreSelect,
     els.minSourcesSelect,
     els.limitSelect,
   ]) {
@@ -1702,21 +2176,111 @@ function bindEvents() {
           ? Number(els.limitSelect.value)
           : 24;
       }
-      applyControls("push");
+      commitStateChange("push");
     });
   }
 
-  for (const input of [
-    els.afterInput,
-    els.beforeInput,
-    els.minScoreInput,
-    els.maxScoreInput,
-  ]) {
+  els.yearInput.addEventListener("change", () => {
+    readControls();
+    if (state.year) {
+      state.yearFrom = "";
+      state.yearTo = "";
+      state.decade = "";
+    }
+    commitStateChange("push");
+  });
+  for (const input of [els.yearFromInput, els.yearToInput]) {
     input.addEventListener("change", () => {
       readControls();
-      applyControls("push");
+      if (state.yearFrom || state.yearTo) {
+        state.year = "";
+        state.decade = "";
+      }
+      commitStateChange("push");
     });
   }
+  els.decadeSelect.addEventListener("change", () => {
+    readControls();
+    if (state.decade) {
+      state.year = "";
+      state.yearFrom = "";
+      state.yearTo = "";
+    }
+    commitStateChange("push");
+  });
+
+  for (const input of [els.minScoreInput, els.maxScoreInput]) {
+    input.addEventListener("change", () => {
+      readControls();
+      commitStateChange("push");
+    });
+  }
+
+  for (const range of rangeInputs) {
+    for (const input of [range.minEl, range.maxEl]) {
+      input.addEventListener("change", () => {
+        readControls();
+        commitStateChange("push");
+      });
+    }
+  }
+
+  for (const input of [els.minVotesInput, els.votesSourceSelect]) {
+    input.addEventListener("change", () => {
+      readControls();
+      commitStateChange("push");
+    });
+  }
+
+  els.genreModeButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      readControls();
+      state.genreMode = button.dataset.genreMode === "all" ? "all" : "any";
+      commitStateChange("push");
+    });
+  });
+
+  for (const cfg of multiSelects) {
+    cfg.trigger.addEventListener("click", () => {
+      if (cfg.trigger.disabled) return;
+      if (cfg.panel.hidden) openMultiPanel(cfg);
+      else closeMultiPanel(cfg);
+    });
+    cfg.panel.addEventListener("change", (event) => {
+      if (!(event.target instanceof HTMLInputElement)) return;
+      readControls();
+      commitStateChange("push");
+    });
+    cfg.root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !cfg.panel.hidden) {
+        event.stopPropagation();
+        closeMultiPanel(cfg);
+        cfg.trigger.focus();
+      } else if (
+        event.key === "ArrowDown" &&
+        event.target === cfg.trigger &&
+        cfg.panel.hidden
+      ) {
+        event.preventDefault();
+        openMultiPanel(cfg);
+        const first = cfg.panel.querySelector(
+          '.multi-panel input[type="checkbox"], input[type="checkbox"]',
+        );
+        if (first) first.focus();
+      }
+    });
+  }
+  document.addEventListener("click", (event) => {
+    for (const cfg of multiSelects) {
+      if (!cfg.panel.hidden && !cfg.root.contains(event.target)) {
+        closeMultiPanel(cfg);
+      }
+    }
+  });
+  window.addEventListener("resize", () => closeAllMultiPanels());
+  els.advancedFilters.addEventListener("toggle", () => {
+    if (!els.advancedFilters.open) closeAllMultiPanels();
+  });
 
   els.sourceChips.forEach((button) => {
     button.addEventListener("click", () => {
@@ -1751,7 +2315,9 @@ function bindEvents() {
 
   window.addEventListener("popstate", () => {
     window.clearTimeout(searchTimer);
+    closeAllMultiPanels();
     state = readStateFromUrl();
+    els.advancedFilters.open = advancedFilterCount() > 0;
     syncControls();
     renderView();
     if (state.view === "profile") loadProfile();
@@ -1762,6 +2328,7 @@ function bindEvents() {
 async function init() {
   state = readStateFromUrl();
   bindEvents();
+  els.advancedFilters.open = advancedFilterCount() > 0;
   syncControls();
   renderView();
   try {

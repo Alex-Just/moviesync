@@ -65,9 +65,16 @@ function seedStore(): RecsStore {
       year: 1999,
       genres: ["Science Fiction", "Action"],
       signals: {
-        ml: mlSignal("The Matrix"),
+        ml: { ...mlSignal("The Matrix"), avg: 4.5, numRatings: 5000 },
         cr: { psi: 100 },
-        imdb: { rank: 1, tt: "tt0000001", title: "The Matrix", genres: [] },
+        imdb: {
+          rank: 1,
+          tt: "tt0000001",
+          title: "The Matrix",
+          rating: 8.7,
+          votes: 2_000_000,
+          genres: [],
+        },
       },
       score: 9.4,
       rankScore: 9.8,
@@ -80,8 +87,14 @@ function seedStore(): RecsStore {
       year: 1995,
       genres: ["Crime", "Drama"],
       signals: {
-        ml: mlSignal("Heat"),
-        kp: { rank: 1, kpId: "1", title: "Heat" },
+        ml: { ...mlSignal("Heat"), avg: 4.0, numRatings: 800 },
+        kp: {
+          rank: 1,
+          kpId: "1",
+          title: "Heat",
+          rating: 8.3,
+          countries: ["США"],
+        },
         lb: {
           slug: "heat",
           title: "Heat",
@@ -108,8 +121,15 @@ function seedStore(): RecsStore {
       year: 2024,
       genres: ["Science Fiction", "Adventure"],
       signals: {
-        ml: mlSignal("Dune: Part Two"),
-        imdb: { rank: 3, tt: "tt0000003", title: "Dune: Part Two", genres: [] },
+        ml: { ...mlSignal("Dune: Part Two"), avg: 4.3, numRatings: 120000 },
+        imdb: {
+          rank: 3,
+          tt: "tt0000003",
+          title: "Dune: Part Two",
+          rating: 8.4,
+          votes: 700_000,
+          genres: [],
+        },
       },
       score: 8.7,
       rankScore: 9.0,
@@ -122,7 +142,10 @@ function seedStore(): RecsStore {
       year: 2006,
       kind: "tv",
       genres: ["Documentary"],
-      signals: { ml: mlSignal("Planet Earth"), cr: { psi: 95 } },
+      signals: {
+        ml: { ...mlSignal("Planet Earth"), avg: 4.1, numRatings: 3000 },
+        cr: { psi: 95 },
+      },
       score: 8.2,
       rankScore: 8.5,
       sourceCount: 2,
@@ -132,7 +155,15 @@ function seedStore(): RecsStore {
       title: "100% Wolf",
       year: 2020,
       genres: ["Animation"],
-      signals: { kp: { rank: 5, kpId: "5", title: "100% Wolf" } },
+      signals: {
+        kp: {
+          rank: 5,
+          kpId: "5",
+          title: "100% Wolf",
+          rating: 6.5,
+          countries: ["Россия"],
+        },
+      },
       score: 7.5,
       rankScore: 7.5,
       quality: 7.0,
@@ -149,6 +180,8 @@ function seedStore(): RecsStore {
           percent: 90,
           showId: "6",
           title: "No Year Show",
+          rating: 4.0,
+          voted: 500,
           genres: [],
         },
       },
@@ -713,6 +746,146 @@ test("queryRecommendations filters by search text, kind, years, genre, sources, 
   }
 });
 
+test("queryRecommendations filters by multi-genre, exclusions, countries, years, site ratings and votes", () => {
+  const store = seedStore();
+  try {
+    const idsFor = (query: Parameters<RecsStore["queryRecommendations"]>[0]) =>
+      ids(store.queryRecommendations({ ...query, limit: 100 }));
+
+    // Multi-genre include: any vs all, case-insensitive; legacy single genre still works.
+    assert.deepEqual(
+      idsFor({ genres: ["Science Fiction", "Action"], genreMode: "any" }),
+      ["tt0000001", "tt0000003"],
+    );
+    assert.deepEqual(
+      idsFor({ genres: ["science fiction", "action"], genreMode: "all" }),
+      ["tt0000001"],
+    );
+    assert.deepEqual(idsFor({ genres: ["Drama", "Crime"], genreMode: "any" }), [
+      "tt0000002",
+      "tt0000006",
+      "tt0000007",
+    ]);
+    assert.deepEqual(idsFor({ genres: ["Drama", "Crime"], genreMode: "all" }), [
+      "tt0000002",
+    ]);
+    assert.deepEqual(idsFor({ genres: ["Drama"] }), [
+      "tt0000002",
+      "tt0000006",
+      "tt0000007",
+    ]);
+    assert.deepEqual(idsFor({ genre: "Drama", excludeGenres: ["Crime"] }), [
+      "tt0000006",
+      "tt0000007",
+    ]);
+
+    // Excluded genres remove titles carrying any excluded token.
+    assert.deepEqual(idsFor({ excludeGenres: ["Drama", "Action"] }), [
+      "tt0000003",
+      "tt0000004",
+      "tt0000005",
+      "tt0000008",
+    ]);
+
+    // Countries come from Kinopoisk signals (exact names from meta); excluded countries
+    // also keep titles without any country data.
+    assert.deepEqual(idsFor({ countries: ["США"] }), ["tt0000002"]);
+    assert.deepEqual(idsFor({ countries: [" США ", "Россия", "сша"] }), [
+      "tt0000002",
+      "tt0000005",
+    ]);
+    assert.deepEqual(idsFor({ excludeCountries: ["США"] }), [
+      "tt0000001",
+      "tt0000003",
+      "tt0000004",
+      "tt0000005",
+      "tt0000006",
+      "tt0000007",
+      "tt0000008",
+    ]);
+
+    // Exact year, inclusive range and decade.
+    assert.deepEqual(idsFor({ year: 1995 }), ["tt0000002"]);
+    assert.deepEqual(idsFor({ yearFrom: 1999, yearTo: 2006 }), [
+      "tt0000001",
+      "tt0000004",
+    ]);
+    assert.deepEqual(idsFor({ yearFrom: 2000, yearTo: 2010 }), [
+      "tt0000004",
+      "tt0000007",
+    ]);
+    assert.deepEqual(idsFor({ decade: 1990 }), ["tt0000001", "tt0000002"]);
+    assert.deepEqual(idsFor({ decade: 2020 }), ["tt0000003", "tt0000005"]);
+    assert.deepEqual(idsFor({ decade: 2010 }), ["tt0000007", "tt0000008"]);
+    assert.deepEqual(idsFor({ year: 1999, decade: 1990 }), ["tt0000001"]);
+    assert.deepEqual(idsFor({ year: 1995, decade: 2010 }), []);
+
+    // Per-site rating ranges use native scales: IMDb/KP/community 0–10, PSI 0–100,
+    // MovieLens avg 0–5, MyShows match 0–100. Missing signals are excluded.
+    assert.deepEqual(idsFor({ minImdbRating: 8.5 }), ["tt0000001"]);
+    assert.deepEqual(idsFor({ maxImdbRating: 8.4 }), ["tt0000003"]);
+    assert.deepEqual(idsFor({ minImdbRating: 8, maxImdbRating: 8.5 }), [
+      "tt0000003",
+    ]);
+    assert.deepEqual(idsFor({ minKpRating: 8 }), ["tt0000002"]);
+    assert.deepEqual(idsFor({ maxKpRating: 7 }), ["tt0000005"]);
+    assert.deepEqual(idsFor({ minCritickerPsi: 95 }), [
+      "tt0000001",
+      "tt0000004",
+    ]);
+    assert.deepEqual(idsFor({ maxCritickerPsi: 80 }), [
+      "tt0000007",
+      "tt0000008",
+    ]);
+    assert.deepEqual(idsFor({ minMlAvg: 4.2 }), ["tt0000001", "tt0000003"]);
+    assert.deepEqual(idsFor({ maxMlAvg: 4.1 }), ["tt0000002", "tt0000004"]);
+    assert.deepEqual(idsFor({ minMsPercent: 85 }), ["tt0000006"]);
+    assert.deepEqual(idsFor({ minQuality: 8.4 }), ["tt0000001", "tt0000003"]);
+    assert.deepEqual(idsFor({ maxQuality: 8.0 }), ["tt0000005"]);
+
+    // Minimum votes: per source or best of IMDb / MovieLens / MyShows ("any").
+    assert.deepEqual(idsFor({ minVotes: 1_000_000 }), ["tt0000001"]);
+    assert.deepEqual(idsFor({ minVotes: 800_000, votesSource: "imdb" }), [
+      "tt0000001",
+    ]);
+    assert.deepEqual(idsFor({ minVotes: 10_000, votesSource: "movielens" }), [
+      "tt0000003",
+    ]);
+    assert.deepEqual(idsFor({ minVotes: 3000, votesSource: "movielens" }), [
+      "tt0000001",
+      "tt0000003",
+      "tt0000004",
+    ]);
+    assert.deepEqual(idsFor({ minVotes: 400, votesSource: "myshows" }), [
+      "tt0000006",
+    ]);
+    assert.deepEqual(idsFor({ minVotes: 500_000 }), ["tt0000001", "tt0000003"]);
+    assert.deepEqual(idsFor({ minVotes: 400 }), [
+      "tt0000001",
+      "tt0000002",
+      "tt0000003",
+      "tt0000004",
+      "tt0000006",
+    ]);
+
+    // Combined filters compose with AND.
+    assert.deepEqual(
+      idsFor({
+        kind: "film",
+        decade: 1990,
+        genres: ["Drama", "Crime"],
+        genreMode: "all",
+        countries: ["США"],
+        minMlAvg: 3.5,
+        minKpRating: 8,
+      }),
+      ["tt0000002"],
+    );
+  } finally {
+    store.close();
+  }
+});
+
 test("queryRecommendations supports all sort orders, pagination and clamping", () => {
   const store = seedStore();
   try {
@@ -851,6 +1024,8 @@ test("recommendation records round-trip with signals, computed baseSourceCount a
     );
     const detail = store.getTitleDetail("tt0000002");
     assert.equal(detail?.title.title, "Heat");
+    assert.deepEqual(detail?.title.countries, ["США"]);
+    assert.deepEqual(detail?.recommendation?.title.countries, ["США"]);
     assert.equal(detail?.recommendation?.title.id, "tt0000002");
     assert.deepEqual(
       detail?.ratings.map((row) => row.site),
@@ -934,6 +1109,16 @@ test("profile, rated refs and meta summarize stored history and recommendation f
     assert.deepEqual(meta.kinds, { film: 6, tv: 2 });
     assert.equal(meta.minYear, 1995);
     assert.equal(meta.maxYear, 2024);
+    assert.deepEqual(meta.decades, [
+      { decade: 2020, count: 2 },
+      { decade: 2010, count: 2 },
+      { decade: 2000, count: 1 },
+      { decade: 1990, count: 2 },
+    ]);
+    assert.deepEqual(meta.countries, [
+      { name: "Россия", count: 1 },
+      { name: "США", count: 1 },
+    ]);
     assert.equal(meta.totalTitles, 3);
     assert.equal(meta.totalRatings, 4);
     assert.equal(meta.lastRefreshAt, "2026-01-02T00:00:00.000Z");

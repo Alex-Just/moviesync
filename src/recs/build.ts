@@ -43,6 +43,7 @@ export interface Candidate {
   kind?: RecKind;
   signals: RecSignals;
   genres: string[];
+  countries: string[];
   plot: string;
   posterUrl?: string;
   runtime?: number;
@@ -64,6 +65,18 @@ function mergeGenres(target: string[], incoming: string[]): void {
     if (seen.has(lower)) continue;
     seen.add(lower);
     target.push(genre);
+  }
+}
+
+function mergeCountries(target: string[], incoming: string[]): void {
+  const seen = new Set(target.map((country) => country.toLowerCase()));
+  for (const raw of incoming) {
+    const country = raw.trim();
+    if (!country) continue;
+    const lower = country.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    target.push(country);
   }
 }
 
@@ -122,6 +135,7 @@ export class CandidatePool {
       title: "",
       signals: {},
       genres: [],
+      countries: [],
       plot: "",
       aliases: [],
     };
@@ -264,6 +278,9 @@ function makeSignalKp(item: KpFeedItem, url: string): KpSignal {
     url,
   };
   if (item.rating !== undefined) signal.rating = item.rating;
+  if (item.countries && item.countries.length > 0) {
+    signal.countries = [...item.countries];
+  }
   return signal;
 }
 
@@ -283,6 +300,7 @@ function applyKp(pool: CandidatePool, item: KpFeedItem): void {
     candidate.year = item.year;
   const url = item.url ?? `https://www.kinopoisk.ru/series/${item.kpId}/`;
   if (!candidate.signals.kp) candidate.signals.kp = makeSignalKp(item, url);
+  if (item.countries) mergeCountries(candidate.countries, item.countries);
   pool.addAliases(candidate, titles);
 }
 
@@ -653,6 +671,9 @@ export function finalizeCandidates(
       genres: candidate.genres.slice(0, 8),
       plot: candidate.plot,
     };
+    if (candidate.countries.length > 0) {
+      meta.countries = candidate.countries.slice(0, 8);
+    }
     if (candidate.originalTitle && candidate.originalTitle !== title)
       meta.originalTitle = candidate.originalTitle;
     if (candidate.year !== undefined) meta.year = candidate.year;

@@ -558,11 +558,133 @@ export class RecsStore {
       where.push("t.year IS NOT NULL AND t.year < ?");
       params.push(Math.trunc(query.before));
     }
-    if (query.genre && query.genre.trim() !== "") {
-      const token = normGenre(query.genre);
-      if (token !== "") {
-        where.push("r.genres_text LIKE ? ESCAPE '\\'");
-        params.push(`%|${escapeLike(token)}|%`);
+    if (query.year !== undefined && Number.isFinite(query.year)) {
+      where.push("t.year = ?");
+      params.push(Math.trunc(query.year));
+    }
+    if (query.yearFrom !== undefined && Number.isFinite(query.yearFrom)) {
+      where.push("t.year IS NOT NULL AND t.year >= ?");
+      params.push(Math.trunc(query.yearFrom));
+    }
+    if (query.yearTo !== undefined && Number.isFinite(query.yearTo)) {
+      where.push("t.year IS NOT NULL AND t.year <= ?");
+      params.push(Math.trunc(query.yearTo));
+    }
+    if (query.decade !== undefined && Number.isFinite(query.decade)) {
+      const start = Math.floor(query.decade / 10) * 10;
+      where.push("t.year IS NOT NULL AND t.year >= ? AND t.year <= ?");
+      params.push(start, start + 9);
+    }
+    const includeGenres: string[] = [];
+    const addGenre = (value: string | undefined): void => {
+      if (!value) return;
+      const token = normGenre(value);
+      if (token !== "" && !includeGenres.includes(token))
+        includeGenres.push(token);
+    };
+    addGenre(query.genre);
+    for (const value of query.genres ?? []) addGenre(value);
+    if (includeGenres.length > 0) {
+      if (query.genreMode === "all") {
+        for (const token of includeGenres) {
+          where.push("r.genres_text LIKE ? ESCAPE '\\'");
+          params.push(`%|${escapeLike(token)}|%`);
+        }
+      } else {
+        where.push(
+          `(${includeGenres.map(() => "r.genres_text LIKE ? ESCAPE '\\'").join(" OR ")})`,
+        );
+        for (const token of includeGenres) {
+          params.push(`%|${escapeLike(token)}|%`);
+        }
+      }
+    }
+    const excludeGenres = [
+      ...new Set(
+        (query.excludeGenres ?? [])
+          .map(normGenre)
+          .filter((token) => token !== ""),
+      ),
+    ];
+    for (const token of excludeGenres) {
+      where.push("r.genres_text NOT LIKE ? ESCAPE '\\'");
+      params.push(`%|${escapeLike(token)}|%`);
+    }
+    const uniqueCountries = (values: string[] | undefined): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of values ?? []) {
+        const country = raw.trim();
+        if (country === "") continue;
+        const key = country.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(country);
+      }
+      return out;
+    };
+    const countries = uniqueCountries(query.countries);
+    if (countries.length > 0) {
+      where.push(
+        `EXISTS (SELECT 1 FROM json_each(r.signals, '$.kp.countries') WHERE json_each.value COLLATE NOCASE IN (${countries.map(() => "?").join(", ")}))`,
+      );
+      params.push(...countries);
+    }
+    const excludeCountries = uniqueCountries(query.excludeCountries);
+    for (const country of excludeCountries) {
+      where.push(
+        "NOT EXISTS (SELECT 1 FROM json_each(r.signals, '$.kp.countries') WHERE json_each.value COLLATE NOCASE = ?)",
+      );
+      params.push(country);
+    }
+    const addSignalRange = (
+      path: string,
+      min: number | undefined,
+      max: number | undefined,
+    ): void => {
+      const expr = `json_extract(r.signals, '${path}')`;
+      if (min !== undefined && Number.isFinite(min)) {
+        where.push(`${expr} >= ?`);
+        params.push(min);
+      }
+      if (max !== undefined && Number.isFinite(max)) {
+        where.push(`${expr} <= ?`);
+        params.push(max);
+      }
+    };
+    addSignalRange("$.imdb.rating", query.minImdbRating, query.maxImdbRating);
+    addSignalRange("$.kp.rating", query.minKpRating, query.maxKpRating);
+    addSignalRange("$.cr.psi", query.minCritickerPsi, query.maxCritickerPsi);
+    addSignalRange("$.ml.avg", query.minMlAvg, query.maxMlAvg);
+    addSignalRange("$.ms.percent", query.minMsPercent, query.maxMsPercent);
+    if (query.minQuality !== undefined && Number.isFinite(query.minQuality)) {
+      where.push("r.quality IS NOT NULL AND r.quality >= ?");
+      params.push(query.minQuality);
+    }
+    if (query.maxQuality !== undefined && Number.isFinite(query.maxQuality)) {
+      where.push("r.quality IS NOT NULL AND r.quality <= ?");
+      params.push(query.maxQuality);
+    }
+    if (query.minVotes !== undefined && Number.isFinite(query.minVotes)) {
+      const votes = Math.trunc(query.minVotes);
+      switch (query.votesSource ?? "any") {
+        case "imdb":
+          where.push("json_extract(r.signals, '$.imdb.votes') >= ?");
+          params.push(votes);
+          break;
+        case "movielens":
+          where.push("json_extract(r.signals, '$.ml.numRatings') >= ?");
+          params.push(votes);
+          break;
+        case "myshows":
+          where.push("json_extract(r.signals, '$.ms.voted') >= ?");
+          params.push(votes);
+          break;
+        default:
+          where.push(
+            "MAX(COALESCE(json_extract(r.signals, '$.imdb.votes'), 0), COALESCE(json_extract(r.signals, '$.ml.numRatings'), 0), COALESCE(json_extract(r.signals, '$.ms.voted'), 0)) >= ?",
+          );
+          params.push(votes);
       }
     }
     if (query.minScore !== undefined && Number.isFinite(query.minScore)) {
@@ -669,7 +791,12 @@ export class RecsStore {
       recommendation?: RecommendationRecord;
     } = { title, ratings };
     const recommendation = this.getRecommendation(titleId);
-    if (recommendation) detail.recommendation = recommendation;
+    if (recommendation) {
+      detail.recommendation = recommendation;
+      if (recommendation.title.countries) {
+        detail.title.countries = recommendation.title.countries;
+      }
+    }
     return detail;
   }
 
@@ -719,7 +846,7 @@ export class RecsStore {
     const rows = this.db
       .prepare(
         `SELECT r.rank_score, r.score, r.quality, r.source_count, r.site_mask,
-                t.kind, t.year, t.genres
+                r.signals, t.kind, t.year, t.genres
          FROM recommendations r JOIN titles t ON t.id = r.title_id`,
       )
       .all() as Record<string, unknown>[];
@@ -727,6 +854,8 @@ export class RecsStore {
     const sources: Record<string, number> = {};
     for (const site of REC_SITES) sources[site] = 0;
     const genreCounts = new Map<string, number>();
+    const decadeCounts = new Map<number, number>();
+    const countryCounts = new Map<string, number>();
     let minYear: number | undefined;
     let maxYear: number | undefined;
     for (const row of rows) {
@@ -744,9 +873,23 @@ export class RecsStore {
       if (year !== undefined) {
         minYear = minYear === undefined ? year : Math.min(minYear, year);
         maxYear = maxYear === undefined ? year : Math.max(maxYear, year);
+        const decade = Math.floor(year / 10) * 10;
+        decadeCounts.set(decade, (decadeCounts.get(decade) ?? 0) + 1);
+      }
+      const signals = parseJson<RecSignals>(row.signals, {});
+      for (const country of new Set(signals.kp?.countries ?? [])) {
+        if (typeof country !== "string" || country.trim() === "") continue;
+        const name = country.trim();
+        countryCounts.set(name, (countryCounts.get(name) ?? 0) + 1);
       }
     }
     const genres = [...genreCounts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const decades = [...decadeCounts.entries()]
+      .map(([decade, count]) => ({ decade, count }))
+      .sort((a, b) => b.decade - a.decade);
+    const countries = [...countryCounts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     const ratingsRow = this.db
@@ -764,6 +907,8 @@ export class RecsStore {
       minYear,
       maxYear,
       genres,
+      decades,
+      countries,
       sources: REC_SITES.map((site) => ({
         site,
         label: REC_SITE_LABELS[site],
@@ -816,6 +961,11 @@ export class RecsStore {
     const runtime = optionalNumber(row.runtime);
     if (runtime !== undefined) meta.runtime = runtime;
     const signals = parseJson<RecSignals>(row.signals, {});
+    const countries = (signals.kp?.countries ?? []).filter(
+      (country): country is string =>
+        typeof country === "string" && country.trim() !== "",
+    );
+    if (countries.length > 0) meta.countries = [...new Set(countries)];
     const baseSourceCount = [
       signals.ml,
       signals.cr,

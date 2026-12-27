@@ -199,6 +199,7 @@ test("parseKinopoiskRecommendationsHtml extracts title, original title, year, ki
     },
   );
   assert.equal(tv.originalTitle, undefined);
+  assert.deepEqual(tv.countries, ["Россия"]);
   assert.equal(tv.url, "https://www.kinopoisk.ru/series/843389/");
   const film = items[1]!;
   assert.deepEqual(
@@ -222,6 +223,17 @@ test("parseKinopoiskRecommendationsHtml extracts title, original title, year, ki
     },
   );
   assert.equal(film.url, "https://www.kinopoisk.ru/film/12345/");
+  assert.deepEqual(film.countries, ["США"]);
+
+  const multi = parseKinopoiskRecommendationsHtml(`
+    <a data-test-id="next-link" href="/film/777/"><span>Фильм</span><span>Foreign Film</span><span>, 2025, 1 ч 40 мин</span><span>США, Великобритания • драма</span></a>
+    <div>Рейтинг Кинопоиска 7.9</div>
+  `);
+  assert.equal(multi.length, 1);
+  assert.equal(multi[0]!.originalTitle, "Foreign Film");
+  assert.equal(multi[0]!.year, 2025);
+  assert.deepEqual(multi[0]!.countries, ["США", "Великобритания"]);
+  assert.equal(multi[0]!.rating, 7.9);
 });
 
 test("parseKinopoiskRecommendationsHtml returns an empty list on non-listing pages", () => {
