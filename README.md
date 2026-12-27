@@ -163,6 +163,8 @@ The same server exposes JSON endpoints for reading picks and managing local skip
 
 Site keys for `source` filters are `movielens`, `criticker`, `kinopoisk`, `imdb`, `myshows`, and `letterboxd`. Skip state is strictly local to `recs.sqlite3`: it changes no rating, never propagates to any site, and persists across refreshes for current or returning recommendations.
 
+The server rejects requests whose `Host` header is not `127.0.0.1`, `localhost`, or `[::1]` (DNS-rebinding protection), sends a restrictive Content-Security-Policy plus `nosniff`/`no-referrer`/frame-deny/CORP headers, and never serves files outside its fixed static allowlist.
+
 ### Failure handling
 
 Every ratings read, feed fetch, and lookup phase is recorded in `source_status` with `ok`, `last_attempt_at`, `last_success_at`, `item_count`, and `error`. A failed task leaves its previous ratings/source items/lookup cache in place while successful tasks are saved; recommendations are then recomputed from the best available data. The app's Profile tab lists all task statuses. `moviesync recs refresh` exits `1` if any task failed (with a summary of failures) and `0` only when every task succeeded.

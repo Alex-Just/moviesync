@@ -14,7 +14,7 @@ import {
 
 const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy":
-    "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
@@ -42,6 +42,16 @@ const SORTS: readonly RecSort[] = [
 ];
 
 class BadRequestError extends Error {}
+
+const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
+
+/**
+ * Reject non-loopback Host headers so DNS names that resolve to 127.0.0.1
+ * (DNS rebinding) cannot read or change the local recommendations store.
+ */
+export function isLoopbackHost(host: string | undefined): boolean {
+  return typeof host === "string" && LOOPBACK_HOST_RE.test(host.trim());
+}
 
 function sendJson(
   res: http.ServerResponse,
@@ -82,7 +92,8 @@ function localMutationError(
     } catch {
       originHost = "";
     }
-    if (originHost === "" || originHost !== req.headers.host) {
+    const requestHost = String(req.headers.host ?? "").toLowerCase();
+    if (originHost === "" || originHost !== requestHost) {
       return { status: 403, error: "Cross-origin requests are not allowed" };
     }
   }
@@ -468,6 +479,10 @@ export async function startRecsServer(
     res: http.ServerResponse,
   ): Promise<void> {
     const method = req.method ?? "GET";
+    if (!isLoopbackHost(req.headers.host)) {
+      sendJson(res, 403, { error: "Host not allowed" });
+      return;
+    }
     let url: URL;
     try {
       url = new URL(req.url ?? "/", "http://127.0.0.1");
