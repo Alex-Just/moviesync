@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { RecsStore } from "../src/recs/db.ts";
-import { startRecsServer, type RecsServerHandle } from "../src/recs/server.ts";
+import {
+  isLoopbackHost,
+  startRecsServer,
+  type RecsServerHandle,
+} from "../src/recs/server.ts";
 import type {
   RecommendationRecord,
   RecKind,
@@ -529,6 +534,7 @@ test("static assets are served with security headers and unknown paths 404", asy
   assert.match(csp, /script-src 'self'/);
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
   assert.match(csp, /img-src 'self' https: data:/);
+  assert.match(csp, /object-src 'none'/);
   assert.equal(home.headers.get("x-content-type-options"), "nosniff");
   assert.equal(home.headers.get("referrer-policy"), "no-referrer");
   assert.equal(home.headers.get("x-frame-options"), "DENY");
@@ -774,4 +780,98 @@ test("skip endpoint hides a pick locally, lists skipped titles, and unskip resto
     headers: jsonHeaders,
   });
   assert.equal(deleteMissing.status, 404);
+});
+
+function rawRequest(
+  port: number,
+  path: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path,
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("server rejects non-loopback Host headers (DNS rebinding) on all routes", async () => {
+  for (const host of [
+    "evil.example",
+    "evil.example:4310",
+    "127.0.0.1.evil.example:4310",
+    "localhost.evil.example",
+    "127.0.0.1@evil.example",
+    "127.0.0.1, evil.example",
+    "127.0.0.2:4310",
+    "[::ffff:127.0.0.1]:4310",
+  ]) {
+    assert.equal(isLoopbackHost(host), false, host);
+  }
+  for (const host of [
+    "127.0.0.1",
+    "127.0.0.1:4310",
+    "localhost",
+    "localhost:4310",
+    "LOCALHOST:4310",
+    "[::1]:4310",
+  ]) {
+    assert.equal(isLoopbackHost(host), true, host);
+  }
+  assert.equal(isLoopbackHost(undefined), false);
+  assert.equal(isLoopbackHost(""), false);
+
+  // Plain GET API and static requests from a rebinding host are rejected.
+  for (const path of ["/api/meta", "/api/recommendations", "/", "/app.js"]) {
+    const response = await rawRequest(handle.port, path, {
+      headers: { Host: `evil.example:${handle.port}` },
+    });
+    assert.equal(response.status, 403, path);
+    assert.match(response.body, /Host not allowed/, path);
+  }
+
+  // Mutating requests are rejected before any skip state change.
+  const blockedMutation = await rawRequest(
+    handle.port,
+    "/api/titles/tt0000001/skip",
+    {
+      method: "POST",
+      headers: {
+        Host: `evil.example:${handle.port}`,
+        Origin: `http://evil.example:${handle.port}`,
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "same-origin",
+      },
+    },
+  );
+  assert.equal(blockedMutation.status, 403);
+  assert.match(blockedMutation.body, /Host not allowed/);
+  const metaAfterBlocked = (await (await get("/api/meta")).json()) as {
+    skippedCount: number;
+  };
+  assert.equal(metaAfterBlocked.skippedCount, 0);
+
+  // Loopback host names remain accepted.
+  for (const host of ["127.0.0.1", "localhost"]) {
+    const response = await rawRequest(handle.port, "/api/health", {
+      headers: { Host: `${host}:${handle.port}` },
+    });
+    assert.equal(response.status, 200, host);
+    assert.deepEqual(JSON.parse(response.body), { ok: true });
+  }
 });
