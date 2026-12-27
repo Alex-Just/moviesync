@@ -457,8 +457,7 @@ function readListParam(params, keys, maxLength = 80) {
   return values.slice(0, 40);
 }
 
-function readStateFromUrl() {
-  const params = new URLSearchParams(window.location.search);
+function readStateFromParams(params) {
   const next = buildDefaultState();
   const view = params.get("view");
   next.view = view === "profile" || view === "skipped" ? view : "picks";
@@ -539,10 +538,48 @@ function readStateFromUrl() {
   return next;
 }
 
-function stateToSearchParams() {
+function readStateFromUrl() {
+  return readStateFromParams(new URLSearchParams(window.location.search));
+}
+
+const CRITERIA_STORAGE_KEY = "moviesync.recs.criteria.v1";
+const CRITERIA_KEYS = [
+  "q",
+  "type",
+  "sort",
+  "limit",
+  "year",
+  "yearFrom",
+  "yearTo",
+  "after",
+  "before",
+  "decade",
+  "genres",
+  "genre",
+  "genreMode",
+  "excludeGenres",
+  "excludeGenre",
+  "countries",
+  "country",
+  "excludeCountries",
+  "excludeCountry",
+  "source",
+  "sources",
+  "sourceMode",
+  "minSources",
+  "minScore",
+  "maxScore",
+  "minVotes",
+  "votesSource",
+  ...RANGE_FILTERS.flatMap((range) => [`min${range.key}`, `max${range.key}`]),
+];
+
+function urlHasExplicitCriteria(params) {
+  return CRITERIA_KEYS.some((key) => params.has(key));
+}
+
+function criteriaParamsFromState() {
   const params = new URLSearchParams();
-  if (state.view === "profile" || state.view === "skipped")
-    params.set("view", state.view);
   if (state.q) params.set("q", state.q);
   if (state.type) params.set("type", state.type);
   if (state.year) params.set("year", state.year);
@@ -571,10 +608,45 @@ function stateToSearchParams() {
   if (state.minVotes) params.set("minVotes", state.minVotes);
   if (state.votesSource !== "any") params.set("votesSource", state.votesSource);
   if (state.sort !== "score") params.set("sort", state.sort);
-  if (state.page > 1) params.set("page", String(state.page));
   if (state.limit !== DEFAULT_STATE.limit)
     params.set("limit", String(state.limit));
   return params;
+}
+
+function stateToSearchParams() {
+  const params = new URLSearchParams();
+  if (state.view === "profile" || state.view === "skipped")
+    params.set("view", state.view);
+  for (const [key, value] of criteriaParamsFromState()) {
+    params.append(key, value);
+  }
+  if (state.page > 1) params.set("page", String(state.page));
+  return params;
+}
+
+function saveSearchCriteria() {
+  try {
+    window.localStorage.setItem(
+      CRITERIA_STORAGE_KEY,
+      criteriaParamsFromState().toString(),
+    );
+  } catch {
+    // Storage can be unavailable (private mode, disabled cookies); ignore.
+  }
+}
+
+function loadStoredCriteriaState(view) {
+  let raw;
+  try {
+    raw = window.localStorage.getItem(CRITERIA_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  const stored = readStateFromParams(new URLSearchParams(raw));
+  stored.view = view;
+  stored.page = 1;
+  return stored;
 }
 
 function syncUrl(mode = "push") {
@@ -582,39 +654,11 @@ function syncUrl(mode = "push") {
   const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
   if (mode === "replace") window.history.replaceState({}, "", url);
   else window.history.pushState({}, "", url);
+  saveSearchCriteria();
 }
 
 function apiParamsFromState() {
-  const params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.type) params.set("type", state.type);
-  if (state.year) params.set("year", state.year);
-  if (state.yearFrom) params.set("yearFrom", state.yearFrom);
-  if (state.yearTo) params.set("yearTo", state.yearTo);
-  if (state.decade) params.set("decade", state.decade);
-  for (const genre of state.genres) params.append("genres", genre);
-  if (state.genres.length > 0 && state.genreMode === "all")
-    params.set("genreMode", "all");
-  for (const genre of state.excludeGenres)
-    params.append("excludeGenres", genre);
-  for (const country of state.countries) params.append("countries", country);
-  for (const country of state.excludeCountries)
-    params.append("excludeCountries", country);
-  for (const site of state.sources) params.append("source", site);
-  if (state.sources.length > 0 && state.sourceMode === "all")
-    params.set("sourceMode", "all");
-  if (state.minSources) params.set("minSources", state.minSources);
-  if (state.minScore) params.set("minScore", state.minScore);
-  if (state.maxScore) params.set("maxScore", state.maxScore);
-  for (const range of RANGE_FILTERS) {
-    if (state[`min${range.key}`])
-      params.set(`min${range.key}`, state[`min${range.key}`]);
-    if (state[`max${range.key}`])
-      params.set(`max${range.key}`, state[`max${range.key}`]);
-  }
-  if (state.minVotes) params.set("minVotes", state.minVotes);
-  if (state.votesSource !== "any") params.set("votesSource", state.votesSource);
-  if (state.sort !== "score") params.set("sort", state.sort);
+  const params = criteriaParamsFromState();
   params.set("limit", String(state.limit));
   params.set("offset", String((state.page - 1) * state.limit));
   return params;
@@ -2555,11 +2599,26 @@ function bindEvents() {
 }
 
 async function init() {
-  state = readStateFromUrl();
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlState = readStateFromParams(urlParams);
+  let restored = false;
+  if (urlHasExplicitCriteria(urlParams)) {
+    // Deep links and reloads with criteria take precedence over stored criteria.
+    state = urlState;
+  } else {
+    const storedState = loadStoredCriteriaState(urlState.view);
+    if (storedState) {
+      state = storedState;
+      restored = true;
+    } else {
+      state = urlState;
+    }
+  }
   bindEvents();
   els.advancedFilters.open = advancedFilterCount() > 0;
   syncControls();
   renderView();
+  if (restored) syncUrl("replace");
   try {
     await loadMeta();
   } catch (error) {
