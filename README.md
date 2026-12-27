@@ -132,18 +132,22 @@ The base score is the weighted average of present signals (including quality and
 - **Picks**: search by title or original title, type (All / Films / TV), sorting (best match, newest, oldest, community rating, most sources, title A–Z), inclusive year from/to, decade, multi-select genres with Any/All match mode, minimum sources, and min/max match score. Source-site chips support Any/All match mode.
 - **More filters** (collapsible panel, opened automatically for deep links): exact year, exclude genres, country and exclude country (from Kinopoisk cards), and paired ranges for IMDb rating, Kinopoisk rating, Criticker PSI (0–100), MovieLens average (0–5), MyShows match % (0–100), and community score (0–10), plus a minimum votes input with a source selector (IMDb votes, MovieLens ratings, MyShows votes, or best of any source). Exact year, year range and decade clear each other when edited; inverted ranges show an inline message instead of querying. A badge on **More filters** counts active advanced filters. Range filters exclude titles that lack that signal.
 - Results are paginated (24/48/96 per page) and every filter is kept in the URL so views can be bookmarked or shared. Legacy `?after=&before=&genre=` links are migrated to inclusive `yearFrom`/`yearTo` and `genres` when loaded. Clicking a card opens a detail dialog with poster, synopsis, score breakdown, per-site explanation (including Kinopoisk production countries when known), your ratings for that title, and external links.
+- **Skip (local only):** every card and detail dialog has a **Skip** action that hides the title from all Picks views, filters, search, and counts on this device. Skips live in `skipped_titles` inside `recs.sqlite3`, survive refreshes, never touch any site account, and can be undone immediately from the toast. The **Skipped** tab (with a live count badge) lists hidden titles, most recently skipped first, and lets you open details or **Unskip** to restore them.
 - **Profile**: consolidated title and rating counts, average rating, film/TV split, ratings by site with averages, rating distribution, averages and counts by decade, plus the health of all 14 refresh tasks (ratings, feeds, lookups) with last success/attempt times and failure messages.
 
 ### JSON API
 
-The same server exposes read-only JSON endpoints (GET only; invalid parameters return `400 {"error": "..."}`):
+The same server exposes JSON endpoints for reading picks and managing local skips (invalid parameters return `400 {"error": "..."}`):
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /api/recommendations` | Paginated picks. Query parameters are listed below. Response: `{ total, limit, offset, items }`. |
-| `GET /api/titles/:id` | Title metadata (including `countries` when known from Kinopoisk), per-site rating rows, and the recommendation record (signals + score breakdown inputs) when the title is a pick. `404` if unknown. |
+| `GET /api/recommendations` | Paginated picks (skipped titles excluded). Query parameters are listed below. Response: `{ total, limit, offset, items }`. |
+| `GET /api/titles/:id` | Title metadata (including `countries` when known from Kinopoisk), per-site rating rows, `skipped` flag, and the recommendation record (signals + score breakdown inputs) when the title is a pick. `404` if unknown. |
+| `GET /api/skipped` | Locally skipped recommendations, most recently skipped first: `{ total, items }`. |
+| `POST /api/titles/:id/skip` | Hides a current recommendation locally: `200 { titleId, skipped: true, skippedAt }` (idempotent); `404` if the title is not a current pick. Requires `Content-Type: application/json` (`415` otherwise) and rejects cross-origin / `Sec-Fetch-Site` requests (`403`). |
+| `DELETE /api/titles/:id/skip` | Removes the local skip: `200 { titleId, skipped: false }` (idempotent); `404` if the title is not a current pick. Same JSON/origin guards as `POST`. |
 | `GET /api/profile` | Consolidated history profile: site counts/averages, kind counts, rating distribution, overall average, decades and kind+decade buckets. |
-| `GET /api/meta` | Counts, kind/genre/year ranges, `decades` and `countries` counts, per-site coverage, last refresh time, and all task statuses. |
+| `GET /api/meta` | Counts (including `skippedCount`), kind/genre/year ranges, `decades` and `countries` counts, per-site coverage, last refresh time, and all task statuses. |
 | `GET /api/health` | `{ "ok": true }`. |
 
 `GET /api/recommendations` query parameters (invalid values return `400`):
@@ -156,7 +160,7 @@ The same server exposes read-only JSON endpoints (GET only; invalid parameters r
 - **Votes:** `minVotes` (integer) with `votesSource=any|imdb|movielens|myshows` (default `any`, which compares the best available count among IMDb votes, MovieLens ratings, and MyShows votes).
 - **Recommendation sources and match score:** `source`/`sources` (repeatable or comma-separated site keys), `sourceMode=any|all`, `minSources`, `minScore`/`maxScore` (0–10).
 
-Site keys for `source` filters are `movielens`, `criticker`, `kinopoisk`, `imdb`, `myshows`, and `letterboxd`.
+Site keys for `source` filters are `movielens`, `criticker`, `kinopoisk`, `imdb`, `myshows`, and `letterboxd`. Skip state is strictly local to `recs.sqlite3`: it changes no rating, never propagates to any site, and persists across refreshes for current or returning recommendations.
 
 ### Failure handling
 
@@ -189,7 +193,7 @@ Data lives in `~/.moviesync` (override with `--home` or `MOVIESYNC_HOME`):
 
 - `chrome-profile/` — the app's own Chrome profile (cookies/session stay here; never copied from your everyday Chrome)
 - `state.sqlite3` — cached film-ID links, run/action audit log (no cookies, tokens, or passwords)
-- `recs.sqlite3` — consolidated ratings + rating history, recommendation feed snapshots, lookup cache, scored recommendations, and refresh statuses for the local recommendations app (separate from `state.sqlite3`; no cookies, tokens, or passwords)
+- `recs.sqlite3` — consolidated ratings + rating history, recommendation feed snapshots, lookup cache, scored recommendations, local skips (`skipped_titles`), and refresh statuses for the local recommendations app (separate from `state.sqlite3`; no cookies, tokens, or passwords)
 - `sync.lock`, `chrome.json` — runtime lock and Chrome debugging-port info
 - `chrome.log` — Chrome's stderr, useful if the window fails to start
 
@@ -243,7 +247,7 @@ Existing Criticker scores not on the 10-point grid (e.g. 73) are read at the nea
 - Every target batch re-checks that site's logged-in account before writing, and `sync` re-checks all six accounts after you confirm. If an account was switched in the Chrome window, the affected batch is not written.
 - Every write is one-at-a-time with pacing. Rate limits/5xx are retried with backoff; a mutation is retried only after re-reading the target and confirming it is still unrated. Auth/challenge/schema/network/5xx failures stop that site while other sites may continue.
 - Pressing Ctrl-C once asks the current step to stop cooperatively: in-flight writes are verified when possible, remaining actions are recorded as not attempted, the run is finalized and the report is printed. Press Ctrl-C a second time to force exit.
-- Only `moviesync sync` writes ratings. `login`, `check`, and `recs refresh` never mutate site data (reads, ID-lookup caches, and recommendations feeds only), and `recs serve` is a read-only local server bound to `127.0.0.1`.
+- Only `moviesync sync` writes ratings. `login`, `check`, and `recs refresh` never mutate site data (reads, ID-lookup caches, and recommendations feeds only). `recs serve` binds `127.0.0.1`; its only write endpoint is the local Skip/Unskip state in `recs.sqlite3` (JSON + same-origin guarded), which never touches ratings or site accounts.
 - No passwords, cookies, or session tokens are stored in SQLite or `config.json`; the dedicated session lives only in `~/.moviesync/chrome-profile`. With `--existing`, requests use the logged-in session already open in your own Chrome. The MyShows session token used during a refresh is held in memory only and never written to `recs.sqlite3`.
 - `config.json`, Chrome profiles, logs, and SQLite state are git-ignored. Never commit them. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 

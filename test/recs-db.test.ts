@@ -1145,3 +1145,138 @@ test("profile, rated refs and meta summarize stored history and recommendation f
     store.close();
   }
 });
+
+test("skipTitle hides a recommendation locally, survives refresh, and can be undone", () => {
+  const store = seedStore();
+  try {
+    assert.equal(store.skipTitle("missing"), undefined);
+    assert.equal(store.getSkippedCount(), 0);
+    assert.equal(store.isSkipped("tt0000002"), false);
+
+    const firstSkip = store.skipTitle("tt0000002", "2026-02-01T10:00:00.000Z");
+    assert.equal(firstSkip, "2026-02-01T10:00:00.000Z");
+    assert.equal(store.isSkipped("tt0000002"), true);
+    assert.equal(store.isSkipped("tt0000001"), false);
+
+    // Hidden from every recommendation query and its total.
+    assert.equal(store.queryRecommendations({ limit: 100 }).total, 7);
+    assert.deepEqual(ids(store.queryRecommendations({ q: "Heat" })), []);
+    assert.deepEqual(ids(store.queryRecommendations({ genres: ["Drama"] })), [
+      "tt0000006",
+      "tt0000007",
+    ]);
+    assert.deepEqual(
+      ids(store.queryRecommendations({ sources: ["letterboxd"] })),
+      [],
+    );
+    assert.equal(store.queryRecommendations({ sort: "sources" }).total, 7);
+    assert.equal(
+      store.queryRecommendations({ limit: 2, offset: 6 }).items.length,
+      1,
+    );
+
+    // Meta counts exclude the skipped title and report skippedCount.
+    let meta = store.getMetaData();
+    assert.equal(meta.totalRecommendations, 7);
+    assert.equal(meta.skippedCount, 1);
+    assert.deepEqual(meta.kinds, { film: 5, tv: 2 });
+    assert.equal(
+      (meta.genres as { name: string }[]).some(
+        (genre) => genre.name === "Crime",
+      ),
+      false,
+    );
+    assert.equal(
+      (meta.sources as { site: string; count: number }[]).find(
+        (site) => site.site === "letterboxd",
+      )?.count,
+      0,
+    );
+    assert.equal(
+      (meta.countries as { name: string }[]).some(
+        (country) => country.name === "США",
+      ),
+      false,
+    );
+    assert.deepEqual(meta.decades, [
+      { decade: 2020, count: 2 },
+      { decade: 2010, count: 2 },
+      { decade: 2000, count: 1 },
+      { decade: 1990, count: 1 },
+    ]);
+
+    // Skipped listing and detail flag.
+    assert.deepEqual(
+      store.listSkippedRecommendations().map((record) => record.title.id),
+      ["tt0000002"],
+    );
+    assert.equal(store.getTitleDetail("tt0000002")?.skipped, true);
+    assert.equal(store.getTitleDetail("tt0000001")?.skipped, false);
+
+    // Re-skipping updates order; list is most recently skipped first.
+    assert.equal(
+      store.skipTitle("tt0000001", "2026-02-02T10:00:00.000Z"),
+      "2026-02-02T10:00:00.000Z",
+    );
+    assert.deepEqual(
+      store.listSkippedRecommendations().map((record) => record.title.id),
+      ["tt0000001", "tt0000002"],
+    );
+    assert.equal(
+      store.skipTitle("tt0000002", "2026-02-03T10:00:00.000Z"),
+      "2026-02-03T10:00:00.000Z",
+    );
+    assert.deepEqual(
+      store.listSkippedRecommendations().map((record) => record.title.id),
+      ["tt0000002", "tt0000001"],
+    );
+    assert.equal(store.getSkippedCount(), 2);
+
+    // Replacing the recommendation pool keeps skip rows, hides returning titles, and ignores
+    // skipped titles that are no longer recommendations.
+    const r1 = store.getRecommendation("tt0000001");
+    const r2 = store.getRecommendation("tt0000002");
+    const r3 = store.getRecommendation("tt0000003");
+    assert.ok(r1 && r2 && r3);
+    store.replaceRecommendations([r1, r2, r3], "2026-02-04T00:00:00.000Z");
+    assert.deepEqual(ids(store.queryRecommendations({ limit: 100 })), [
+      "tt0000003",
+    ]);
+    assert.equal(store.getSkippedCount(), 2);
+    assert.deepEqual(
+      store.listSkippedRecommendations().map((record) => record.title.id),
+      ["tt0000002", "tt0000001"],
+    );
+    store.replaceRecommendations([r3], "2026-02-04T00:00:00.000Z");
+    assert.equal(store.getSkippedCount(), 0);
+    assert.deepEqual(store.listSkippedRecommendations(), []);
+    assert.equal(store.getMetaData().skippedCount, 0);
+    store.replaceRecommendations([r1, r2, r3], "2026-02-04T00:00:00.000Z");
+    assert.equal(store.getSkippedCount(), 2);
+    assert.deepEqual(ids(store.queryRecommendations({ limit: 100 })), [
+      "tt0000003",
+    ]);
+    meta = store.getMetaData();
+    assert.equal(meta.totalRecommendations, 1);
+    assert.equal(meta.skippedCount, 2);
+
+    // Unskip restores visibility immediately and is idempotent.
+    assert.equal(store.unskipTitle("tt0000002"), true);
+    assert.equal(store.unskipTitle("tt0000002"), false);
+    assert.equal(store.isSkipped("tt0000002"), false);
+    assert.equal(store.getTitleDetail("tt0000002")?.skipped, false);
+    assert.deepEqual(ids(store.queryRecommendations({ limit: 100 })), [
+      "tt0000002",
+      "tt0000003",
+    ]);
+    assert.deepEqual(
+      store.listSkippedRecommendations().map((record) => record.title.id),
+      ["tt0000001"],
+    );
+    assert.equal(store.getSkippedCount(), 1);
+    assert.equal(store.getMetaData().totalRecommendations, 2);
+    assert.equal(store.getMetaData().skippedCount, 1);
+  } finally {
+    store.close();
+  }
+});

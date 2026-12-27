@@ -175,6 +175,11 @@ export class RecsStore {
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_recs_rank ON recommendations(rank_score DESC);
+
+      CREATE TABLE IF NOT EXISTS skipped_titles (
+        title_id TEXT PRIMARY KEY REFERENCES titles(id) ON DELETE CASCADE,
+        skipped_at TEXT NOT NULL
+      );
     `);
     this.db
       .prepare(
@@ -536,7 +541,9 @@ export class RecsStore {
   queryRecommendations(query: RecommendationsQuery = {}): RecommendationPage {
     const limit = clampInt(query.limit ?? 50, 1, 100);
     const offset = clampInt(query.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
-    const where: string[] = [];
+    const where: string[] = [
+      "NOT EXISTS (SELECT 1 FROM skipped_titles s WHERE s.title_id = r.title_id)",
+    ];
     const params: (string | number)[] = [];
 
     if (query.q && query.q.trim() !== "") {
@@ -745,6 +752,68 @@ export class RecsStore {
     };
   }
 
+  /**
+   * Hide a current recommendation locally. Returns the skip timestamp, or
+   * undefined when the title is not a current recommendation.
+   */
+  skipTitle(
+    titleId: string,
+    skippedAt = new Date().toISOString(),
+  ): string | undefined {
+    const row = this.db
+      .prepare("SELECT 1 AS ok FROM recommendations WHERE title_id = ?")
+      .get(titleId) as { ok?: unknown } | undefined;
+    if (!row) return undefined;
+    this.db
+      .prepare(
+        `INSERT INTO skipped_titles(title_id, skipped_at) VALUES(?, ?)
+         ON CONFLICT(title_id) DO UPDATE SET skipped_at = excluded.skipped_at`,
+      )
+      .run(titleId, skippedAt);
+    return skippedAt;
+  }
+
+  unskipTitle(titleId: string): boolean {
+    const result = this.db
+      .prepare("DELETE FROM skipped_titles WHERE title_id = ?")
+      .run(titleId);
+    return Number(result.changes) > 0;
+  }
+
+  isSkipped(titleId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS ok FROM skipped_titles WHERE title_id = ?")
+      .get(titleId) as { ok?: unknown } | undefined;
+    return row !== undefined;
+  }
+
+  /** Number of currently skipped titles that are still recommendations. */
+  getSkippedCount(): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM skipped_titles s
+         JOIN recommendations r ON r.title_id = s.title_id`,
+      )
+      .get() as { n?: unknown } | undefined;
+    return Number(row?.n) || 0;
+  }
+
+  /** Skipped recommendations, most recently skipped first. */
+  listSkippedRecommendations(): RecommendationRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.*, t.title, t.original_title, t.year, t.kind, t.imdb_id,
+                t.genres, t.plot, t.poster_url, t.runtime
+         FROM skipped_titles s
+         JOIN recommendations r ON r.title_id = s.title_id
+         JOIN titles t ON t.id = r.title_id
+         ORDER BY s.skipped_at DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC`,
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map((row) => this.rowToRecommendation(row));
+  }
+
   getRecommendation(titleId: string): RecommendationRecord | undefined {
     const row = this.db
       .prepare(
@@ -766,6 +835,7 @@ export class RecsStore {
           normalized: number;
           observedAt: string;
         }[];
+        skipped: boolean;
         recommendation?: RecommendationRecord;
       }
     | undefined {
@@ -788,8 +858,9 @@ export class RecsStore {
     const detail: {
       title: RecTitleMeta;
       ratings: typeof ratings;
+      skipped: boolean;
       recommendation?: RecommendationRecord;
-    } = { title, ratings };
+    } = { title, ratings, skipped: this.isSkipped(titleId) };
     const recommendation = this.getRecommendation(titleId);
     if (recommendation) {
       detail.recommendation = recommendation;
@@ -847,7 +918,10 @@ export class RecsStore {
       .prepare(
         `SELECT r.rank_score, r.score, r.quality, r.source_count, r.site_mask,
                 r.signals, t.kind, t.year, t.genres
-         FROM recommendations r JOIN titles t ON t.id = r.title_id`,
+         FROM recommendations r JOIN titles t ON t.id = r.title_id
+         WHERE NOT EXISTS (
+           SELECT 1 FROM skipped_titles s WHERE s.title_id = r.title_id
+         )`,
       )
       .all() as Record<string, unknown>[];
     const kinds = { film: 0, tv: 0 };
@@ -903,6 +977,7 @@ export class RecsStore {
     const sourceStatuses = this.listSourceStatuses();
     return {
       totalRecommendations: rows.length,
+      skippedCount: this.getSkippedCount(),
       kinds,
       minYear,
       maxYear,

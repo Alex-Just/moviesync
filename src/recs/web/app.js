@@ -133,7 +133,9 @@ const reduceMotion = window.matchMedia(
 const els = {
   tabs: Array.from(document.querySelectorAll(".tab")),
   picksView: document.getElementById("view-picks"),
+  skippedView: document.getElementById("view-skipped"),
   profileView: document.getElementById("view-profile"),
+  tabSkippedCount: document.getElementById("tab-skipped-count"),
   refreshStamp: document.getElementById("refresh-stamp"),
   reloadButton: document.getElementById("reload-button"),
   statPicks: document.getElementById("stat-picks"),
@@ -171,6 +173,13 @@ const els = {
   emptyText: document.getElementById("empty-text"),
   emptyActions: document.getElementById("empty-actions"),
   pagination: document.getElementById("pagination"),
+  skippedSummary: document.getElementById("skipped-summary"),
+  skippedError: document.getElementById("skipped-error"),
+  skippedErrorText: document.getElementById("skipped-error-text"),
+  skippedRetryButton: document.getElementById("skipped-retry-button"),
+  skippedCards: document.getElementById("skipped-cards"),
+  skippedEmpty: document.getElementById("skipped-empty"),
+  skippedBackButton: document.getElementById("skipped-back-button"),
   profileError: document.getElementById("profile-error"),
   profileErrorText: document.getElementById("profile-error-text"),
   profileRetryButton: document.getElementById("profile-retry-button"),
@@ -185,6 +194,9 @@ const els = {
   detailDialog: document.getElementById("detail-dialog"),
   detailBody: document.getElementById("detail-body"),
   detailClose: document.getElementById("detail-close"),
+  toast: document.getElementById("toast"),
+  toastText: document.getElementById("toast-text"),
+  toastAction: document.getElementById("toast-action"),
 };
 
 const multiSelects = MULTI_SELECT_CONFIGS.map((config) => {
@@ -448,7 +460,8 @@ function readListParam(params, keys, maxLength = 80) {
 function readStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const next = buildDefaultState();
-  next.view = params.get("view") === "profile" ? "profile" : "picks";
+  const view = params.get("view");
+  next.view = view === "profile" || view === "skipped" ? view : "picks";
   next.q = (params.get("q") ?? "").trim().slice(0, 200);
   const type = params.get("type");
   if (type === "film" || type === "tv") next.type = type;
@@ -528,7 +541,8 @@ function readStateFromUrl() {
 
 function stateToSearchParams() {
   const params = new URLSearchParams();
-  if (state.view === "profile") params.set("view", "profile");
+  if (state.view === "profile" || state.view === "skipped")
+    params.set("view", state.view);
   if (state.q) params.set("q", state.q);
   if (state.type) params.set("type", state.type);
   if (state.year) params.set("year", state.year);
@@ -697,6 +711,106 @@ async function apiGet(path) {
     throw new Error(message);
   }
   return payload;
+}
+
+async function apiSend(path, method) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the local Moviesync server. Is it still running?",
+    );
+  }
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const message =
+      payload && typeof payload.error === "string"
+        ? payload.error
+        : `Request failed with HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return payload;
+}
+
+/* ---------- Toast ---------- */
+
+let toastTimer = 0;
+
+function hideToast() {
+  window.clearTimeout(toastTimer);
+  els.toast.hidden = true;
+}
+
+function showToast(message, actionLabel, action) {
+  window.clearTimeout(toastTimer);
+  els.toastText.textContent = message;
+  if (actionLabel && typeof action === "function") {
+    els.toastAction.textContent = actionLabel;
+    els.toastAction.hidden = false;
+    els.toastAction.onclick = () => {
+      hideToast();
+      Promise.resolve()
+        .then(action)
+        .catch((error) => showToast(errorMessage(error)));
+    };
+  } else {
+    els.toastAction.hidden = true;
+    els.toastAction.onclick = null;
+  }
+  els.toast.hidden = false;
+  toastTimer = window.setTimeout(hideToast, 6500);
+}
+
+/* ---------- Skip / unskip (local only) ---------- */
+
+async function refreshAfterSkipChange() {
+  try {
+    await loadMeta();
+  } catch {
+    // Keep prior meta data; the list request below still reflects the change.
+  }
+  if (state.view === "skipped") await loadSkipped();
+  else if (state.view === "profile") await loadProfile();
+  else await loadRecommendations();
+}
+
+async function skipTitle(titleId, titleText) {
+  try {
+    await apiSend(`/api/titles/${encodeURIComponent(titleId)}/skip`, "POST");
+    if (els.detailDialog.open) els.detailDialog.close();
+    const label = titleText ? `“${titleText}”` : "Title";
+    showToast(`${label} skipped — hidden locally from picks`, "Undo", () =>
+      unskipTitle(titleId, titleText),
+    );
+    await refreshAfterSkipChange();
+  } catch (error) {
+    showToast(errorMessage(error));
+  }
+}
+
+async function unskipTitle(titleId, titleText) {
+  try {
+    await apiSend(`/api/titles/${encodeURIComponent(titleId)}/skip`, "DELETE");
+    if (els.detailDialog.open) els.detailDialog.close();
+    const label = titleText ? `“${titleText}”` : "Title";
+    showToast(`${label} restored to picks`);
+    await refreshAfterSkipChange();
+  } catch (error) {
+    showToast(errorMessage(error));
+  }
 }
 
 /* ---------- Controls ---------- */
@@ -1016,6 +1130,10 @@ function renderMeta() {
       "Run moviesync recs refresh to build your recommendations";
   }
   els.refreshStamp.classList.toggle("has-failures", failed > 0);
+  const skippedCount =
+    typeof meta.skippedCount === "number" ? meta.skippedCount : 0;
+  els.tabSkippedCount.textContent = fmtNumber(skippedCount);
+  els.tabSkippedCount.hidden = skippedCount === 0;
   populateFilterOptions();
   syncControls();
 }
@@ -1148,8 +1266,9 @@ function posterNode(title, className) {
   return wrap;
 }
 
-function renderCard(rec) {
+function renderCard(rec, options = {}) {
   const title = rec.title;
+  const skipped = options.skipped === true;
   const card = h(
     "article",
     {
@@ -1162,6 +1281,7 @@ function renderCard(rec) {
       events: {
         click: () => openDetail(title.id, card),
         keydown: (event) => {
+          if (event.target !== card) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             openDetail(title.id, card);
@@ -1192,17 +1312,37 @@ function renderCard(rec) {
                 ),
             )
           : null,
-        h(
-          "div",
-          { class: "card-sources" },
-          signalEntries(rec).map((entry) =>
-            h("span", {
-              class: `sig-pill sig-${entry.key}`,
-              text: entry.text,
-              attrs: { title: entry.title },
-            }),
+        h("div", { class: "card-foot" }, [
+          h(
+            "div",
+            { class: "card-sources" },
+            signalEntries(rec).map((entry) =>
+              h("span", {
+                class: `sig-pill sig-${entry.key}`,
+                text: entry.text,
+                attrs: { title: entry.title },
+              }),
+            ),
           ),
-        ),
+          h("button", {
+            class: `card-skip${skipped ? " is-restore" : ""}`,
+            type: "button",
+            text: skipped ? "Unskip" : "Skip",
+            attrs: {
+              title: skipped
+                ? "Restore to Picks"
+                : "Hide locally from Picks (your ratings stay untouched)",
+              "aria-label": `${skipped ? "Unskip" : "Skip"} ${title.title} locally`,
+            },
+            events: {
+              click: (event) => {
+                event.stopPropagation();
+                if (skipped) unskipTitle(title.id, title.title);
+                else skipTitle(title.id, title.title);
+              },
+            },
+          }),
+        ]),
       ]),
     ],
   );
@@ -1696,9 +1836,30 @@ function renderDetail(detail) {
     );
   }
 
-  const links = buildDetailLinks(title, signals);
-  if (links.length > 0) {
-    headChildren.push(h("div", { class: "detail-links" }, links));
+  const linkNodes = buildDetailLinks(title, signals);
+  if (rec) {
+    const skipped = detail.skipped === true;
+    linkNodes.push(
+      h("button", {
+        class: `detail-skip-btn${skipped ? " is-restore" : ""}`,
+        type: "button",
+        text: skipped ? "Unskip title" : "Skip title",
+        attrs: {
+          title: skipped
+            ? "Restore this title to Picks"
+            : "Hide this title locally from all Picks (your ratings stay untouched)",
+        },
+        events: {
+          click: () => {
+            if (skipped) unskipTitle(title.id, title.title);
+            else skipTitle(title.id, title.title);
+          },
+        },
+      }),
+    );
+  }
+  if (linkNodes.length > 0) {
+    headChildren.push(h("div", { class: "detail-links" }, linkNodes));
   }
 
   const sections = [];
@@ -2082,6 +2243,61 @@ async function loadProfile() {
   }
 }
 
+/* ---------- Skipped view ---------- */
+
+function setSkippedBadge(count) {
+  els.tabSkippedCount.textContent = fmtNumber(count);
+  els.tabSkippedCount.hidden = count === 0;
+  if (meta) meta.skippedCount = count;
+}
+
+function showSkippedError(message) {
+  els.skippedErrorText.textContent = message;
+  els.skippedError.hidden = false;
+  els.skippedCards.hidden = true;
+  els.skippedEmpty.hidden = true;
+}
+
+function renderSkipped(data) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const total = typeof data.total === "number" ? data.total : items.length;
+  setSkippedBadge(total);
+  els.skippedError.hidden = true;
+  els.skippedSummary.textContent =
+    total === 0
+      ? "No skipped titles"
+      : `${fmtNumber(total)} skipped title${total === 1 ? "" : "s"} · hidden from every Picks view on this device`;
+  if (items.length === 0) {
+    els.skippedCards.replaceChildren();
+    els.skippedCards.hidden = true;
+    els.skippedEmpty.hidden = false;
+    return;
+  }
+  els.skippedEmpty.hidden = true;
+  els.skippedCards.hidden = false;
+  const fragment = document.createDocumentFragment();
+  for (const rec of items)
+    fragment.appendChild(renderCard(rec, { skipped: true }));
+  els.skippedCards.replaceChildren(fragment);
+  els.skippedCards.setAttribute("aria-busy", "false");
+}
+
+async function loadSkipped() {
+  if (state.view !== "skipped") return;
+  els.skippedError.hidden = true;
+  els.skippedCards.setAttribute("aria-busy", "true");
+  try {
+    const data = await apiGet("/api/skipped");
+    if (state.view !== "skipped") return;
+    renderSkipped(data);
+  } catch (error) {
+    if (state.view !== "skipped") return;
+    showSkippedError(errorMessage(error));
+  } finally {
+    els.skippedCards.setAttribute("aria-busy", "false");
+  }
+}
+
 /* ---------- Reload / view switching ---------- */
 
 async function reloadAll() {
@@ -2090,12 +2306,15 @@ async function reloadAll() {
     await loadMeta();
     if (state.view === "profile") {
       await loadProfile();
+    } else if (state.view === "skipped") {
+      await loadSkipped();
     } else {
       currentPage = null;
       await loadRecommendations();
     }
   } catch (error) {
     if (state.view === "profile") showProfileError(errorMessage(error));
+    else if (state.view === "skipped") showSkippedError(errorMessage(error));
     else showError(errorMessage(error));
   } finally {
     window.setTimeout(
@@ -2107,7 +2326,9 @@ async function reloadAll() {
 
 function renderView() {
   const isProfile = state.view === "profile";
-  els.picksView.hidden = isProfile;
+  const isSkipped = state.view === "skipped";
+  els.picksView.hidden = isProfile || isSkipped;
+  els.skippedView.hidden = !isSkipped;
   els.profileView.hidden = !isProfile;
   els.tabs.forEach((tab) => {
     const active = tab.dataset.view === state.view;
@@ -2115,17 +2336,22 @@ function renderView() {
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   });
-  document.title = isProfile ? "Profile — Moviesync Recs" : "Moviesync Recs";
+  document.title = isProfile
+    ? "Profile — Moviesync Recs"
+    : isSkipped
+      ? "Skipped — Moviesync Recs"
+      : "Moviesync Recs";
 }
 
 function setView(view) {
-  if (view !== "picks" && view !== "profile") return;
+  if (view !== "picks" && view !== "profile" && view !== "skipped") return;
   if (state.view === view) return;
   window.clearTimeout(searchTimer);
   state.view = view;
   syncUrl("push");
   renderView();
   if (view === "profile") loadProfile();
+  else if (view === "skipped") loadSkipped();
   else loadRecommendations();
 }
 
@@ -2138,6 +2364,8 @@ function bindEvents() {
   els.reloadButton.addEventListener("click", () => reloadAll());
   els.retryButton.addEventListener("click", () => reloadAll());
   els.profileRetryButton.addEventListener("click", () => loadProfile());
+  els.skippedRetryButton.addEventListener("click", () => loadSkipped());
+  els.skippedBackButton.addEventListener("click", () => setView("picks"));
 
   els.filtersForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2321,6 +2549,7 @@ function bindEvents() {
     syncControls();
     renderView();
     if (state.view === "profile") loadProfile();
+    else if (state.view === "skipped") loadSkipped();
     else loadRecommendations();
   });
 }
@@ -2335,9 +2564,11 @@ async function init() {
     await loadMeta();
   } catch (error) {
     if (state.view === "picks") showError(errorMessage(error));
+    else if (state.view === "skipped") showSkippedError(errorMessage(error));
     else showProfileError(errorMessage(error));
   }
   if (state.view === "profile") await loadProfile();
+  else if (state.view === "skipped") await loadSkipped();
   else await loadRecommendations();
 }
 

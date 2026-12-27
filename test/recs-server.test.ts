@@ -577,3 +577,201 @@ test("startRecsServer reports a clear error when the port is already taken", asy
     /already in use/,
   );
 });
+
+test("skip endpoint hides a pick locally, lists skipped titles, and unskip restores it", async () => {
+  const origin = `http://127.0.0.1:${handle.port}`;
+  const jsonHeaders = { "content-type": "application/json", origin };
+
+  const initialSkipped = await get("/api/skipped");
+  assert.equal(initialSkipped.status, 200);
+  assert.deepEqual(await initialSkipped.json(), { total: 0, items: [] });
+
+  // Local mutation safety: JSON content type and same-origin checks.
+  const noType = await get("/api/titles/tt0000001/skip", { method: "POST" });
+  assert.equal(noType.status, 415);
+  assert.match(
+    ((await noType.json()) as { error: string }).error,
+    /Content-Type/,
+  );
+  const textType = await get("/api/titles/tt0000001/skip", {
+    method: "POST",
+    headers: { "content-type": "text/plain" },
+  });
+  assert.equal(textType.status, 415);
+  const crossOrigin = await get("/api/titles/tt0000001/skip", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "http://evil.example",
+    },
+  });
+  assert.equal(crossOrigin.status, 403);
+  const crossSite = await get("/api/titles/tt0000001/skip", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "sec-fetch-site": "cross-site",
+    },
+  });
+  assert.equal(crossSite.status, 403);
+  const wrongMethod = await get("/api/titles/tt0000001/skip");
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get("allow"), "POST, DELETE");
+
+  // Skip Matrix.
+  const skippedRes = await get("/api/titles/tt0000001/skip", {
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  assert.equal(skippedRes.status, 200);
+  const skippedBody = (await skippedRes.json()) as {
+    titleId: string;
+    skipped: boolean;
+    skippedAt: string;
+  };
+  assert.equal(skippedBody.titleId, "tt0000001");
+  assert.equal(skippedBody.skipped, true);
+  assert.ok(!Number.isNaN(Date.parse(skippedBody.skippedAt)));
+
+  // Hidden from recommendations under every filter/search and from meta counts.
+  const remaining = (await (await get("/api/recommendations")).json()) as {
+    total: number;
+    items: { title: { id: string } }[];
+  };
+  assert.equal(remaining.total, 3);
+  assert.deepEqual(
+    remaining.items.map((item) => item.title.id),
+    ["tt0000002", "tt0000003", "local:film:2020:abc"],
+  );
+  const filtered = (await (
+    await get("/api/recommendations?q=matrix")
+  ).json()) as { total: number };
+  assert.equal(filtered.total, 0);
+  const metaAfterSkip = (await (await get("/api/meta")).json()) as {
+    totalRecommendations: number;
+    skippedCount: number;
+    kinds: { film: number; tv: number };
+    sources: { site: string; count: number }[];
+    genres: { name: string; count: number }[];
+  };
+  assert.equal(metaAfterSkip.totalRecommendations, 3);
+  assert.equal(metaAfterSkip.skippedCount, 1);
+  assert.deepEqual(metaAfterSkip.kinds, { film: 2, tv: 1 });
+  assert.equal(
+    metaAfterSkip.sources.find((source) => source.site === "imdb")?.count,
+    0,
+  );
+  assert.equal(
+    metaAfterSkip.genres.some((genre) => genre.name === "Action"),
+    false,
+  );
+
+  // Detail flag and skipped list.
+  const skippedDetail = (await (await get("/api/titles/tt0000001")).json()) as {
+    skipped: boolean;
+    recommendation?: unknown;
+  };
+  assert.equal(skippedDetail.skipped, true);
+  assert.ok(skippedDetail.recommendation);
+  const skippedList = (await (await get("/api/skipped")).json()) as {
+    total: number;
+    items: { title: { id: string; title: string } }[];
+  };
+  assert.equal(skippedList.total, 1);
+  assert.equal(skippedList.items[0]?.title.id, "tt0000001");
+  assert.equal(skippedList.items[0]?.title.title, "The Matrix");
+
+  // Idempotent repeat skip updates the timestamp without duplicating the row.
+  const repeat = await get("/api/titles/tt0000001/skip", {
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  assert.equal(repeat.status, 200);
+  const repeatList = (await (await get("/api/skipped")).json()) as {
+    total: number;
+  };
+  assert.equal(repeatList.total, 1);
+
+  // Skip a local ID too, then 404/400 handling.
+  const localOk = await get(
+    `/api/titles/${encodeURIComponent("local:film:2020:abc")}/skip`,
+    {
+      method: "POST",
+      headers: jsonHeaders,
+    },
+  );
+  assert.equal(localOk.status, 200);
+  const afterLocalSkip = (await (await get("/api/meta")).json()) as {
+    skippedCount: number;
+    totalRecommendations: number;
+  };
+  assert.equal(afterLocalSkip.skippedCount, 2);
+  assert.equal(afterLocalSkip.totalRecommendations, 2);
+
+  const missing = await get("/api/titles/tt9999999/skip", {
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: "Recommendation not found" });
+  const malformed = await get("/api/titles/%E0%A4%A/skip", {
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  assert.equal(malformed.status, 400);
+
+  // Unskip restores both titles.
+  const deleteNoType = await get("/api/titles/tt0000001/skip", {
+    method: "DELETE",
+  });
+  assert.equal(deleteNoType.status, 415);
+  const unskipMatrix = await get("/api/titles/tt0000001/skip", {
+    method: "DELETE",
+    headers: jsonHeaders,
+  });
+  assert.equal(unskipMatrix.status, 200);
+  assert.deepEqual(await unskipMatrix.json(), {
+    titleId: "tt0000001",
+    skipped: false,
+  });
+  const unskipMatrixAgain = await get("/api/titles/tt0000001/skip", {
+    method: "DELETE",
+    headers: jsonHeaders,
+  });
+  assert.equal(unskipMatrixAgain.status, 200);
+  const unskipLocal = await get(
+    `/api/titles/${encodeURIComponent("local:film:2020:abc")}/skip`,
+    {
+      method: "DELETE",
+      headers: jsonHeaders,
+    },
+  );
+  assert.equal(unskipLocal.status, 200);
+  assert.equal(
+    ((await (await get("/api/skipped")).json()) as { total: number }).total,
+    0,
+  );
+  const restored = (await (await get("/api/recommendations")).json()) as {
+    total: number;
+  };
+  assert.equal(restored.total, 4);
+  const metaRestored = (await (await get("/api/meta")).json()) as {
+    totalRecommendations: number;
+    skippedCount: number;
+  };
+  assert.equal(metaRestored.totalRecommendations, 4);
+  assert.equal(metaRestored.skippedCount, 0);
+  assert.equal(
+    (
+      (await (await get("/api/titles/tt0000001")).json()) as {
+        skipped: boolean;
+      }
+    ).skipped,
+    false,
+  );
+  const deleteMissing = await get("/api/titles/tt9999999/skip", {
+    method: "DELETE",
+    headers: jsonHeaders,
+  });
+  assert.equal(deleteMissing.status, 404);
+});

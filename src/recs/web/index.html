@@ -33,6 +33,7 @@
 
       <nav class="tabs" aria-label="Views">
         <button class="tab is-active" id="tab-picks" data-view="picks" type="button" aria-current="page">Picks</button>
+        <button class="tab" id="tab-skipped" data-view="skipped" type="button">Skipped <span id="tab-skipped-count" class="tab-count" hidden>0</span></button>
         <button class="tab" id="tab-profile" data-view="profile" type="button">Profile</button>
       </nav>
 
@@ -291,6 +292,32 @@
         <nav id="pagination" class="pagination" aria-label="Pagination" hidden></nav>
       </section>
 
+      <section id="view-skipped" class="view" aria-labelledby="skipped-title" hidden>
+        <div class="hero hero-compact">
+          <div class="hero-copy">
+            <p class="eyebrow">Hidden locally</p>
+            <h1 id="skipped-title">Skipped titles</h1>
+            <p class="hero-sub">Titles you skip are hidden from every Picks view on this device only. Your ratings on the six sites are untouched — restore a title to bring it back.</p>
+          </div>
+        </div>
+        <div class="results-bar">
+          <div id="skipped-summary" class="result-summary" aria-live="polite">Loading skipped titles…</div>
+        </div>
+        <div id="skipped-error" class="banner banner-error" role="alert" hidden>
+          <span id="skipped-error-text"></span>
+          <button type="button" id="skipped-retry-button" class="banner-action">Retry</button>
+        </div>
+        <div id="skipped-cards" class="cards" aria-live="polite" aria-busy="true"></div>
+        <div id="skipped-empty" class="empty-state" hidden>
+          <div class="empty-icon" aria-hidden="true">◌</div>
+          <h2>Nothing skipped</h2>
+          <p>Use Skip on a card or in a title's detail dialog to hide it from every Picks view on this device. Your ratings stay untouched.</p>
+          <div class="empty-actions">
+            <button type="button" id="skipped-back-button" class="btn btn-primary">Back to picks</button>
+          </div>
+        </div>
+      </section>
+
       <section id="view-profile" class="view" aria-labelledby="profile-title" hidden>
         <div class="hero hero-compact">
           <div class="hero-copy">
@@ -339,6 +366,11 @@
       <span class="footer-sep" aria-hidden="true">·</span>
       <span>Generated from your six site profiles, read-only</span>
     </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" class="toast-action" type="button" hidden></button>
   </div>
 
   <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">

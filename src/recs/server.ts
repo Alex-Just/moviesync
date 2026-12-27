@@ -58,6 +58,37 @@ function sendJson(
   res.end(text);
 }
 
+function localMutationError(
+  req: http.IncomingMessage,
+): { status: number; error: string } | null {
+  const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    return { status: 415, error: "Content-Type must be application/json" };
+  }
+  const fetchSite = req.headers["sec-fetch-site"];
+  if (
+    typeof fetchSite === "string" &&
+    fetchSite !== "" &&
+    fetchSite !== "same-origin" &&
+    fetchSite !== "none"
+  ) {
+    return { status: 403, error: "Cross-origin requests are not allowed" };
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin !== "") {
+    let originHost = "";
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      originHost = "";
+    }
+    if (originHost === "" || originHost !== req.headers.host) {
+      return { status: 403, error: "Cross-origin requests are not allowed" };
+    }
+  }
+  return null;
+}
+
 function sendText(
   res: http.ServerResponse,
   status: number,
@@ -446,6 +477,55 @@ export async function startRecsServer(
     }
     const pathname = url.pathname;
     if (pathname.startsWith("/api/")) {
+      const skipMatch = /^\/api\/titles\/([^/]+)\/skip$/.exec(pathname);
+      if (skipMatch) {
+        if (method !== "POST" && method !== "DELETE") {
+          res.setHeader("allow", "POST, DELETE");
+          sendJson(res, 405, { error: "Method not allowed" });
+          return;
+        }
+        const rejected = localMutationError(req);
+        if (rejected) {
+          sendJson(res, rejected.status, { error: rejected.error });
+          return;
+        }
+        try {
+          let id: string;
+          try {
+            id = decodeURIComponent(skipMatch[1] ?? "");
+          } catch {
+            throw new BadRequestError("Invalid title id");
+          }
+          if (id === "" || id.length > 300) {
+            throw new BadRequestError("Invalid title id");
+          }
+          if (method === "POST") {
+            const skippedAt = store.skipTitle(id);
+            if (skippedAt === undefined) {
+              sendJson(res, 404, { error: "Recommendation not found" });
+              return;
+            }
+            sendJson(res, 200, { titleId: id, skipped: true, skippedAt });
+            return;
+          }
+          if (!store.getRecommendation(id)) {
+            sendJson(res, 404, { error: "Recommendation not found" });
+            return;
+          }
+          store.unskipTitle(id);
+          sendJson(res, 200, { titleId: id, skipped: false });
+        } catch (error) {
+          if (error instanceof BadRequestError) {
+            sendJson(res, 400, { error: error.message });
+          } else {
+            sendJson(res, 500, { error: "Internal server error" });
+            console.error(
+              `[recs] request failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+        return;
+      }
       if (method !== "GET") {
         res.setHeader("allow", "GET");
         sendJson(res, 405, { error: "Method not allowed" });
@@ -455,6 +535,11 @@ export async function startRecsServer(
         if (pathname === "/api/recommendations") {
           const query = parseRecommendationsQuery(url.searchParams);
           sendJson(res, 200, store.queryRecommendations(query));
+          return;
+        }
+        if (pathname === "/api/skipped") {
+          const items = store.listSkippedRecommendations();
+          sendJson(res, 200, { total: items.length, items });
           return;
         }
         if (pathname === "/api/profile") {
