@@ -982,6 +982,14 @@ test("recommendation records round-trip with signals, computed baseSourceCount a
     const heat = store.getRecommendation("tt0000002");
     assert.ok(heat);
     assert.equal(heat.title.title, "Heat");
+    assert.equal(
+      heat.title.justwatchUrl,
+      "https://www.justwatch.com/us/search?q=Heat%20(1995)",
+    );
+    assert.equal(
+      store.getRecommendation("tt0000006")?.title.justwatchUrl,
+      "https://www.justwatch.com/us/search?q=No%20Year%20Show",
+    );
     assert.equal(heat.quality, 8.3);
     assert.equal(heat.sourceCount, 3);
     assert.equal(heat.baseSourceCount, 2);
@@ -1024,6 +1032,14 @@ test("recommendation records round-trip with signals, computed baseSourceCount a
     );
     const detail = store.getTitleDetail("tt0000002");
     assert.equal(detail?.title.title, "Heat");
+    assert.equal(
+      detail?.title.justwatchUrl,
+      "https://www.justwatch.com/us/search?q=Heat%20(1995)",
+    );
+    assert.equal(
+      detail?.recommendation?.title.justwatchUrl,
+      "https://www.justwatch.com/us/search?q=Heat%20(1995)",
+    );
     assert.deepEqual(detail?.title.countries, ["США"]);
     assert.deepEqual(detail?.recommendation?.title.countries, ["США"]);
     assert.equal(detail?.recommendation?.title.id, "tt0000002");

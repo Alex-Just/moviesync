@@ -135,6 +135,7 @@ export interface RecTitleMeta {
   year?: number;
   kind: RecKind;
   imdbId?: string;
+  justwatchUrl?: string;
   genres: string[];
   countries?: string[];
   plot: string;

@@ -1741,15 +1741,22 @@ function signalCards(signals) {
   return out;
 }
 
+function justwatchUrlFor(title) {
+  if (typeof title.justwatchUrl === "string") return title.justwatchUrl;
+  const query = `${title.title}${title.year ? ` (${title.year})` : ""}`;
+  return `https://www.justwatch.com/us/search?q=${encodeURIComponent(query)}`;
+}
+
 function buildDetailLinks(title, signals) {
   const links = [];
   const seen = new Set();
-  const add = (label, raw) => {
+  const add = (label, raw, watch = false) => {
     const href = safeLinkUrl(raw);
     if (!href || seen.has(href)) return;
     seen.add(href);
-    links.push({ label, href });
+    links.push({ label, href, watch });
   };
+  add("JustWatch", justwatchUrlFor(title), true);
   const imdbId = title.imdbId || signals.imdb?.tt;
   if (imdbId) add("IMDb", `https://www.imdb.com/title/${imdbId}/`);
   if (signals.ml)
@@ -1763,7 +1770,7 @@ function buildDetailLinks(title, signals) {
   if (signals.lb) add("Letterboxd", signals.lb.url);
   return links.map((link) =>
     h("a", {
-      class: "detail-link",
+      class: `detail-link${link.watch ? " detail-link-watch" : ""}`,
       attrs: { href: link.href, target: "_blank", rel: "noopener noreferrer" },
       text: `${link.label} ↗`,
     }),

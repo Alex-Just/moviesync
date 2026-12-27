@@ -268,6 +268,13 @@ test("GET /api/recommendations applies query filters, sorts and pagination", asy
   assert.equal(defaultBody.total, 4);
   assert.equal(defaultBody.limit, 50);
   assert.equal(defaultBody.offset, 0);
+  const firstItem = defaultBody.items[0] as {
+    title: { justwatchUrl?: string };
+  };
+  assert.equal(
+    firstItem.title.justwatchUrl,
+    "https://www.justwatch.com/us/search?q=The%20Matrix%20(1999)",
+  );
   assert.deepEqual(
     defaultBody.items.map((item) => item.title.id),
     ["tt0000001", "tt0000002", "tt0000003", "local:film:2020:abc"],
@@ -477,13 +484,17 @@ test("GET /api/titles/:id returns detail, 404 for unknown and 400 for malformed 
   const matrixRes = await get("/api/titles/tt0000001");
   assert.equal(matrixRes.status, 200);
   const matrix = (await matrixRes.json()) as {
-    title: { id: string; title: string; year: number };
+    title: { id: string; title: string; year: number; justwatchUrl?: string };
     ratings: { site: string; normalized: number }[];
     recommendation: { score: number; title: { id: string } };
   };
   assert.equal(matrix.title.id, "tt0000001");
   assert.equal(matrix.title.title, "The Matrix");
   assert.equal(matrix.title.year, 1999);
+  assert.equal(
+    matrix.title.justwatchUrl,
+    "https://www.justwatch.com/us/search?q=The%20Matrix%20(1999)",
+  );
   assert.deepEqual(
     matrix.ratings.map((entry) => `${entry.site}:${entry.normalized}`),
     ["imdb:10", "letterboxd:10"],
@@ -681,11 +692,15 @@ test("skip endpoint hides a pick locally, lists skipped titles, and unskip resto
   assert.ok(skippedDetail.recommendation);
   const skippedList = (await (await get("/api/skipped")).json()) as {
     total: number;
-    items: { title: { id: string; title: string } }[];
+    items: { title: { id: string; title: string; justwatchUrl?: string } }[];
   };
   assert.equal(skippedList.total, 1);
   assert.equal(skippedList.items[0]?.title.id, "tt0000001");
   assert.equal(skippedList.items[0]?.title.title, "The Matrix");
+  assert.equal(
+    skippedList.items[0]?.title.justwatchUrl,
+    "https://www.justwatch.com/us/search?q=The%20Matrix%20(1999)",
+  );
 
   // Idempotent repeat skip updates the timestamp without duplicating the row.
   const repeat = await get("/api/titles/tt0000001/skip", {
