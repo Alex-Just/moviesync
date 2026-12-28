@@ -6,6 +6,7 @@ export interface AccountRow {
   userId: string;
   activeUploadId: string | null;
   criteria: string;
+  activePresetId: string | null;
   lastSyncAt: string | null;
   syncConsentAt: string | null;
   consentVersion: number | null;
@@ -44,6 +45,8 @@ function rowToAccount(row: Record<string, unknown>): AccountRow {
     activeUploadId:
       row.active_upload_id == null ? null : String(row.active_upload_id),
     criteria: typeof row.criteria === "string" ? row.criteria : "",
+    activePresetId:
+      row.active_preset_id == null ? null : String(row.active_preset_id),
     lastSyncAt: row.last_sync_at == null ? null : String(row.last_sync_at),
     syncConsentAt:
       row.sync_consent_at == null ? null : String(row.sync_consent_at),
@@ -68,7 +71,8 @@ export async function getAccount(
 ): Promise<AccountRow | null> {
   const row = await db
     .prepare(
-      `SELECT user_id, active_upload_id, criteria, last_sync_at, sync_consent_at, consent_version
+      `SELECT user_id, active_upload_id, criteria, active_preset_id,
+              last_sync_at, sync_consent_at, consent_version
        FROM accounts WHERE user_id = ?`,
     )
     .bind(userId)
@@ -248,6 +252,7 @@ export async function wipeUserData(
       .bind(userId),
     db.prepare("DELETE FROM upload_skips WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM uploads WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM criteria_presets WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM user_skips WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM sync_tokens WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM accounts WHERE user_id = ?").bind(userId),
