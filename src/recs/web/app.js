@@ -292,6 +292,7 @@ let criteriaDirty = false;
 let criteriaSaveTimer = 0;
 let pendingCriteria = null;
 let criteriaSaveFailed = false;
+let criteriaSaveInFlight = null;
 
 /* ---------- DOM helpers ---------- */
 
@@ -737,30 +738,61 @@ async function flushCriteriaSave(keepalive) {
   const value = pendingCriteria;
   pendingCriteria = null;
   window.clearTimeout(criteriaSaveTimer);
+  const previous = criteriaSaveInFlight;
+  const task = (async () => {
+    if (previous) await previous;
+    try {
+      const response = await fetch("/api/me/criteria", {
+        method: "PUT",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          ...(await hostedAuthHeaders()),
+        },
+        body: JSON.stringify({ criteria: value }),
+        cache: "no-store",
+        keepalive: Boolean(keepalive),
+      });
+      if (response.status === 401) {
+        showSignedOutView();
+        return;
+      }
+      if (!response.ok) throw new Error("criteria save failed");
+      criteriaSaveFailed = false;
+      if (pendingCriteria === null) criteriaDirty = false;
+    } catch {
+      if (!criteriaSaveFailed) {
+        criteriaSaveFailed = true;
+        showToast("Could not save filter preferences.");
+      }
+    }
+  })();
+  criteriaSaveInFlight = task;
   try {
-    const response = await fetch("/api/me/criteria", {
-      method: "PUT",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/json",
-        ...(await hostedAuthHeaders()),
-      },
-      body: JSON.stringify({ criteria: value }),
-      cache: "no-store",
-      keepalive: Boolean(keepalive),
-    });
-    if (response.status === 401) {
-      showSignedOutView();
-      return;
-    }
-    if (!response.ok) throw new Error("criteria save failed");
-    criteriaSaveFailed = false;
-    if (pendingCriteria === null) criteriaDirty = false;
-  } catch {
-    if (!criteriaSaveFailed) {
-      criteriaSaveFailed = true;
-      showToast("Could not save filter preferences.");
-    }
+    await task;
+  } finally {
+    if (criteriaSaveInFlight === task) criteriaSaveInFlight = null;
+  }
+}
+
+async function pauseCriteriaSync() {
+  const paused = { pending: pendingCriteria, dirty: criteriaDirty };
+  pendingCriteria = null;
+  window.clearTimeout(criteriaSaveTimer);
+  if (criteriaSaveInFlight) await criteriaSaveInFlight;
+  return paused;
+}
+
+function resumeCriteriaSync(paused) {
+  if (!hostedMode) return;
+  if (paused.pending !== null) {
+    criteriaDirty = true;
+    queueCriteriaSave(paused.pending);
+    return;
+  }
+  if (paused.dirty) {
+    criteriaDirty = true;
+    queueCriteriaSave(criteriaParamsFromState().toString());
   }
 }
 
@@ -1249,9 +1281,16 @@ async function activatePresetInStore(presetId) {
   if (!preset) throw new Error("Preset not found.");
   if (hostedMode) {
     const generation = hostedAuthGeneration;
-    const result = await apiSend("/api/me/active-preset", "PUT", {
-      presetId,
-    });
+    const paused = await pauseCriteriaSync();
+    let result;
+    try {
+      result = await apiSend("/api/me/active-preset", "PUT", {
+        presetId,
+      });
+    } catch (error) {
+      if (generation === hostedAuthGeneration) resumeCriteriaSync(paused);
+      throw error;
+    }
     if (generation !== hostedAuthGeneration) return null;
     activePresetId =
       typeof result?.activePresetId === "string"
@@ -1295,9 +1334,16 @@ async function updatePresetCriteriaFromCurrent(presetId) {
     if (!updated) return;
     if (hostedMode && activePresetId === presetId) {
       const generation = hostedAuthGeneration;
-      const result = await apiSend("/api/me/active-preset", "PUT", {
-        presetId,
-      });
+      const paused = await pauseCriteriaSync();
+      let result;
+      try {
+        result = await apiSend("/api/me/active-preset", "PUT", {
+          presetId,
+        });
+      } catch (error) {
+        if (generation === hostedAuthGeneration) resumeCriteriaSync(paused);
+        throw error;
+      }
       if (generation !== hostedAuthGeneration) return;
       activePresetId =
         typeof result?.activePresetId === "string"
