@@ -34,6 +34,7 @@
 ### Task 1: Extract shared query, record, meta, and query-param modules
 
 **Files:**
+
 - Create: `src/recs/query.ts`
 - Create: `src/recs/records.ts`
 - Create: `src/recs/meta.ts`
@@ -43,6 +44,7 @@
 - Create: `test/recs-query.test.ts`
 
 **Interfaces:**
+
 - Consumes: existing types in `src/recs/types.ts`, `justwatchSearchUrl` from `src/recs/links.ts`.
 - Produces:
   - `src/recs/query.ts`: `type SqlValue = string | number | null`; `const RECOMMENDATION_SORTS: readonly RecSort[]`; `const RECOMMENDATION_SELECT_COLUMNS: string`; `normGenre(value: string): string`; `genresText(genres: string[]): string`; `escapeLike(value: string): string`; `parseJson<T>(value: unknown, fallback: T): T`; `optionalNumber(value: unknown): number | undefined`; `clampInt(value: number, min: number, max: number): number`; `interface RecommendationFilter { where: string[]; params: SqlValue[]; orderBy: string; limit: number; offset: number }`; `buildRecommendationFilter(query?: RecommendationsQuery): RecommendationFilter` (uses aliases `r` and `t`; does not add skip/user scope).
@@ -55,6 +57,7 @@
 - [ ] **Step 1: Write failing shared-module tests** in `test/recs-query.test.ts`
 
 Assertions:
+
 - `buildRecommendationFilter({ q: "50%_off", genres: ["Sci-Fi", "Drama"], genreMode: "all", excludeGenres: ["Horror"], countries: ["США"], minImdbRating: 7.5, minVotes: 1000, votesSource: "imdb", sources: ["imdb", "kinopoisk"], sourceMode: "all", sort: "title", limit: 500, offset: -3 })` yields escaped `LIKE` params (`%50\\%\\_off%`), `genreMode` `AND` clauses, `json_each(r.signals, '$.kp.countries')`, two source mask params, `orderBy` starting `t.title COLLATE NOCASE ASC`, `limit === 100`, `offset === 0`.
 - `genresText(["Sci-Fi", " sci-fi ", "Drama"]) === "|sci-fi|drama|"`; `normGenre("  Sci   Fi ") === "sci fi"`.
 - `rowToRecommendation`/`rowToTitleMeta` derive `justwatchUrl`, `countries` from `signals.kp.countries`, `baseSourceCount`, and omit missing optional fields.
@@ -86,6 +89,7 @@ git commit -m "refactor: share recommendation query and meta logic"
 ### Task 2: Snapshot contract, validators, and local exporter
 
 **Files:**
+
 - Create: `src/recs/snapshot.ts`
 - Create: `src/recs/snapshot-validate.ts`
 - Modify: `src/recs/db.ts`
@@ -93,6 +97,7 @@ git commit -m "refactor: share recommendation query and meta logic"
 - Create: `test/recs-snapshot-validate.test.ts`
 
 **Interfaces:**
+
 - Consumes: `RecommendationRecord`, `HistoryProfile`, `RecSite`; `parseRecommendationsQuery` from Task 1.
 - Produces in `src/recs/snapshot.ts`:
   - `const SNAPSHOT_SCHEMA_VERSION = 1`
@@ -117,6 +122,7 @@ git commit -m "refactor: share recommendation query and meta logic"
   - All validators throw `SnapshotValidationError` with specific messages; they never throw raw `TypeError`.
 
 **Validator rules (pin these):**
+
 - Manifest `schemaVersion === 1`; `generatedAt` parseable date string ≤ 40 chars; counts integers within limits; `meta` only the 5 fields with `totalTitles/totalRatings` non-negative integers, nullable date strings, and `sourceStatuses` ≤ 30 entries with task ≤ 80 chars, booleans, optional timestamps ≤ 40 chars, integer itemCount, optional error ≤ 300 chars; `profile` plain object/JSON ≤ 64 KB.
 - Recommendation items: plain object; title `{id: non-empty ≤300, title: non-empty ≤500, kind: film|tv, genres: string[] ≤50 items each ≤60 chars, plot: string ≤10000}` + optional `originalTitle ≤500`, `year` integer 1800–2200, `imdbId ≤40`, `posterUrl ≤2000`, `runtime` finite 0–100000; ignore incoming `justwatchUrl`/`countries`; numeric `rankScore`, `score`, `baseScore` finite; optional `quality` finite; `sourceCount` integer 0–100; `updatedAt` string ≤40; `signals` plain object whose `JSON.stringify` is ≤65,536 chars; `historyAffinity` optional finite. Rebuild returned item with only expected fields.
 - Rating items: `titleId` ≤300, `site` one of `REC_SITES`, `rawValue` string ≤200, `normalized` finite 0–10, `observedAt` string ≤40.
@@ -126,6 +132,7 @@ git commit -m "refactor: share recommendation query and meta logic"
 - [ ] **Step 1: Write failing exporter tests** in `test/recs-snapshot.test.ts`
 
 Seed an in-memory `RecsStore` with three rated titles (two current picks, one rated-only), one skipped pick, ratings on a pick and the rated-only title, and a failing `sourceStatus` error longer than 300 chars. Assert:
+
 - `exportRecsSnapshot("2026-12-28T00:00:00.000Z")`: `manifest.schemaVersion === 1`, `generatedAt` fixed, counts match, recommendations include the skipped pick, ratings include only rec titles (not the rated-only rating), skips include the skipped row.
 - `manifest.meta` has static fields and truncated error ≤300 chars; `manifest.profile.totalTitles >= 3`; JSON output contains no temp directory path or config handles.
 - Exporting with a store whose skips exceed `maxSkips` (insert 5,001 skipped rows directly) throws an error mentioning skips/limit.
@@ -160,12 +167,14 @@ git commit -m "feat: add recs snapshot export and validation"
 ### Task 3: CLI `moviesync recs push` command and uploader
 
 **Files:**
+
 - Create: `src/recs/push.ts`
 - Modify: `src/cli.ts`
 - Modify: `test/recs-cli.test.ts`
 - Create: `test/recs-push.test.ts`
 
 **Interfaces:**
+
 - Consumes: `RecsStore.exportRecsSnapshot`, `RecsSnapshot`, `SNAPSHOT_LIMITS` from Task 2.
 - Produces in `src/recs/push.ts`:
   - `const DEFAULT_RECS_SERVER = "https://recs.alexjust.xyz"`
@@ -184,6 +193,7 @@ Add tests: parsing `["recs","push","--server","https://example.test","--token","
 - [ ] **Step 2: Write failing uploader tests** in `test/recs-push.test.ts`
 
 Assertions:
+
 - `normalizeRecsServerUrl`: `https://recs.alexjust.xyz/` → `https://recs.alexjust.xyz`; `http://127.0.0.1:8788/` allowed; `http://example.com` rejected; credentials/query/hash/path rejected; garbage rejected.
 - Uploader with fake fetch: snapshot with 205 recs, 501 ratings, 1200 skips emits start, 3 recommendation batches (100/100/5), 2 rating batches (500/1), 3 skip batches (500/500/200), commit `{}`; all include `authorization: Bearer msr_test`; returned counts/id/syncedAt parsed; body bodies match manifest.
 - Retry: first batch returns 503 then 200 → succeeds with sleep `[250]`; 429 retried; 400 fails immediately without retry and message includes server error but never token; 401 message mentions creating a new token (and never includes token).
@@ -215,6 +225,7 @@ git commit -m "feat: add recs push command"
 ### Task 4: Hosted foundation — dependencies, D1 schema/test adapter, Pages entry, config/health, Clerk adapter
 
 **Files:**
+
 - Modify: `package.json`, `package-lock.json`, `.gitignore`, `tsconfig.json`
 - Create: `wrangler.toml`
 - Create: `src/hosted/migrations/0001_init.sql`
@@ -231,6 +242,7 @@ git commit -m "feat: add recs push command"
 - Create: `test/hosted-foundation.test.ts`
 
 **Interfaces:**
+
 - `package.json` dependencies: `hono` `^5.0.6`, `@clerk/backend` `^3.41.0`; devDependency `wrangler` `^4.177.0`; scripts `"hosted:dev": "wrangler pages dev src/recs/web"`, `"hosted:migrate": "wrangler d1 migrations apply moviesync-recs --remote"`, `"hosted:deploy": "wrangler pages deploy src/recs/web --project-name moviesync-recs --branch main"`.
 - `.gitignore` adds `.dev.vars`, `.wrangler/`. `tsconfig.json` includes `functions/**/*.ts`.
 - `src/hosted/d1.ts`: narrow `D1Value = string | number | null`; `D1PreparedStatement` with `bind(...values: D1Value[])`, `first<T>(column?: string): Promise<T | null>`, `all<T>(): Promise<{ results: T[] }>`, `run(): Promise<{ success: boolean; meta: { changes?: number } }>`; `D1Database` with `prepare(sql)` and `batch<T>(statements: D1PreparedStatement[]): Promise<Array<{ results?: T[]; success: boolean; meta?: { changes?: number } }>>`.
@@ -251,6 +263,7 @@ git commit -m "feat: add recs push command"
 - [ ] **Step 1: Install dependencies and write failing foundation tests** in `test/hosted-foundation.test.ts`
 
 Add dependencies with `npm install hono@^5.0.6 @clerk/backend@^3.41.0` and `npm install -D wrangler@^4.177.0` (pin resolved versions in lockfile). Write tests:
+
 - `HOSTED_SECURITY_HEADERS` includes hosted CSP with `https://clerk.recs.alexjust.xyz`, `style-src 'self' 'unsafe-inline'`, `object-src 'none'`; `src/recs/web/_headers` normalized header map equals `HOSTED_SECURITY_HEADERS`; local strict CSP text is not used by hosted headers.
 - `createTestDb()` creates all 8 tables/indexes; deleting an `uploads` row cascades its `user_titles`, `user_ratings`, `user_recommendations`, `upload_skips`; `batch` rolls back both statements if the second throws.
 - `createHostedApp({ authFor })` with fake auth/env over `createTestDb().db`: `GET /api/config` returns exact public config JSON with hosted security/no-store headers; `GET /api/health` `{ok:true}`; unknown `/api/nope` returns 404 JSON; `POST /api/config` returns 405 JSON with `allow` header (or documented Hono behavior matching 405 JSON).
@@ -282,12 +295,14 @@ git commit -m "feat: add hosted recs foundation on Cloudflare Pages and D1"
 ### Task 5: Hosted accounts — `/api/me`, criteria, sync tokens/consent, delete data, Clerk webhook
 
 **Files:**
+
 - Create: `src/hosted/repo-accounts.ts`
 - Modify: `src/hosted/app.ts`
 - Create: `test/hosted-accounts.test.ts`
 - Create: `test/helpers/hosted-app.ts` (fake auth/env/app factory shared by hosted tests)
 
 **Interfaces:**
+
 - Consumes: `D1Database`, `AuthService`, `HostedEnv`, `HttpError`, `readBoundedJson`, `assertSameOriginJson`, `parseCriteriaBody`, `parseTokenCreateBody`, `SNAPSHOT_LIMITS`, `consentVersion`.
 - Produces in `src/hosted/repo-accounts.ts`:
   - `interface AccountRow { userId: string; activeUploadId: string | null; criteria: string; lastSyncAt: string | null; syncConsentAt: string | null; consentVersion: number | null }`
@@ -313,6 +328,7 @@ git commit -m "feat: add hosted recs foundation on Cloudflare Pages and D1"
 - [ ] **Step 1: Write failing account/auth tests** in `test/hosted-accounts.test.ts`
 
 Assertions:
+
 - Unauthenticated `GET /api/me` / `PUT /api/me/criteria` / token routes → 401 JSON; invalid Bearer token → 401.
 - `GET /api/me` for new user returns user email/name from fake auth, `criteria: ""`, `hasSnapshot: false`, `lastSyncAt: null`, `syncConsentAt: null`.
 - Criteria: valid `PUT` stores canonical string and subsequent `GET /api/me` returns it; invalid range/sort → 400; >4096 → 400; missing JSON content-type → 415; missing/wrong Origin or `sec-fetch-site: cross-site` → 403; unauthenticated doesn't write.
@@ -346,11 +362,13 @@ git commit -m "feat: add hosted accounts, sync tokens, consent, and webhook clea
 ### Task 6: Hosted snapshot upload protocol
 
 **Files:**
+
 - Create: `src/hosted/repo-sync.ts`
 - Modify: `src/hosted/app.ts`
 - Create: `test/hosted-sync.test.ts`
 
 **Interfaces:**
+
 - Consumes: `D1Database`, `HttpError`, `verifySyncToken`, `ensureAccount`, `parseSnapshotManifest`, `parseSnapshotBatch`, `parseCommitBody`, `ValidatedSnapshotBatch`, `SnapshotManifest`, `SnapshotCounts`, `SNAPSHOT_LIMITS`, `genresText`.
 - Produces in `src/hosted/repo-sync.ts`:
   - `interface UploadRow { userId: string; uploadId: string; expectedRecommendations: number; expectedRatings: number; expectedSkips: number; generatedAt: string; metaJson: string; profileJson: string; createdAt: string; committedAt: string | null }`
@@ -368,6 +386,7 @@ git commit -m "feat: add hosted accounts, sync tokens, consent, and webhook clea
 - [ ] **Step 1: Write failing sync protocol tests** in `test/hosted-sync.test.ts`
 
 Use `createHostedTestApp`, create an account/token through HTTP with fake Clerk Bearer, and build a small valid snapshot via `RecsStore.exportRecsSnapshot` or fixture (2 recs, 1 rating, 2 skips). Assertions:
+
 - Valid token starts upload (`uploadId` UUID, limits exposed); recommendations/ratings/skips batches accepted with count response; commit returns `{ok:true,syncedAt,counts}`; DB rows active: `accounts.active_upload_id = uploadId`, `user_skips` has 2 imported skips, old non-active rows cleaned, upload `committed_at` set.
 - Replaying same commit returns same `{syncedAt, counts}` (idempotent). Batch after commit → 409. Unknown upload ID for valid token → 404; another user's token using first user's upload ID → 404 and cannot read/write.
 - Incomplete upload (missing rating/skip batch or wrong count) commit → 409, active snapshot remains previous upload ID, previous rows/skips untouched; starting a new upload discards the partial upload (cascade) without touching the active one.
@@ -401,12 +420,14 @@ git commit -m "feat: add staged snapshot upload and atomic commit"
 ### Task 7: Hosted read endpoints, dynamic meta, skips, parity/IDOR tests
 
 **Files:**
+
 - Create: `src/hosted/repo-reads.ts`
 - Modify: `src/hosted/app.ts`
 - Create: `test/hosted-reads.test.ts`
 - Create: `test/helpers/recs-fixture.ts` (shared seeded local store + snapshot fixture)
 
 **Interfaces:**
+
 - Consumes: `buildRecommendationFilter`, `RECOMMENDATION_SELECT_COLUMNS`, `rowToRecommendation`, `rowToTitleMeta`, `parseJson`, `buildMetaData`, `buildHistoryProfile`, `parseRecommendationsQuery`, `HttpError`, `getAccount`, snapshot rows types.
 - Produces in `src/hosted/repo-reads.ts`:
   - `queryActiveRecommendations(db, userId, query: RecommendationsQuery): Promise<RecommendationPage>`
@@ -432,6 +453,7 @@ git commit -m "feat: add staged snapshot upload and atomic commit"
 - [ ] **Step 1: Write fixture helper and failing parity/IDOR tests** in `test/helpers/recs-fixture.ts` and `test/hosted-reads.test.ts`
 
 Fixture: seeded in-memory `RecsStore` with at least 5 recommendations covering film/TV, years spanning decades, genres, countries in `signals.kp.countries`, sources, ratings/votes, and one skipped local pick; export snapshot. Helper `seedActiveSnapshot(app, token, snapshot)` runs start/batches/commit. Tests:
+
 - Parity: for a table of queries (default; `q`; `type=tv`; `yearFrom/yearTo`; `decade`; genres any/all + exclude; countries include/exclude; `minImdbRating`; `minVotes` + each `votesSource`; sources any/all + `minSources`; score range; every sort; limit/offset), hosted `GET /api/recommendations` JSON equals expected local `RecsStore.queryRecommendations(parseRecommendationsQuery(params))` items/total/limit/offset (accounting for local skips imported). Invalid query params return 400 JSON.
 - Detail: active pick returns title with `justwatchUrl`, ratings rows only for that title, `skipped:false`, recommendation record with countries; skipped pick has `skipped:true` and recommendation record; unknown id 404; malformed id 400.
 - Skipped: returns imported skip most recent first; POST skip hides from recommendations/meta and increments skippedCount; DELETE restores; skip 404 for unknown/rated-only; deleting unskipped existing rec returns 200 idempotently.
@@ -467,17 +489,20 @@ git commit -m "feat: add hosted recs reads, dynamic meta, and account-scoped ski
 ### Task 8: End-to-end CLI push through a loopback Pages bridge
 
 **Files:**
+
 - Create: `test/helpers/hosted-bridge.ts`
 - Create: `test/hosted-push-e2e.test.ts`
 - Modify: `test/recs-cli.test.ts`
 
 **Interfaces:**
+
 - `test/helpers/hosted-bridge.ts`: `startHostedBridge(app): Promise<{ url: string; close(): Promise<void> }>` using `node:http`; forwards method/headers/body (including empty JSON bodies) to `app.fetch(new Request(url, { method, headers, body }))`, copies response status/headers/body; build absolute URL from loopback server address.
 - Uses real `RecsStore` temp home, `createHostedTestApp`, and actual `pushRecsSnapshot`/child CLI process.
 
 - [ ] **Step 1: Write failing end-to-end tests** in `test/hosted-push-e2e.test.ts`
 
 Seed a real local `recs.sqlite3` in a temp home via `RecsStore` with picks/ratings/skips; start hosted bridge with fake auth/D1; create token through HTTP with fake Clerk auth and consent. Tests:
+
 - `pushRecsSnapshot` using loopback `url` uploads snapshot; commit succeeds; subsequent authenticated GET `/api/recommendations`, `/api/skipped`, `/api/meta`, `/api/profile` via bridge return seeded data; local skips imported; no token appears in bridge output/logs.
 - Spawn `node src/cli.ts recs push --home <tmp> --server <url>` with env `MOVIESYNC_RECS_TOKEN=<token>`; exit code 0; stdout matches `Synced to http://127.0.0.1:<port>: <n> picks, <n> ratings, <n> skips.` and contains no full token; authenticated endpoints reflect data.
 - Spawn with missing token → exit 2 with usage mentioning `MOVIESYNC_RECS_TOKEN`; missing local DB → exit 1 with message mentioning `moviesync recs refresh`; invalid token → exit 1 with server/auth error and no token printed.
@@ -509,6 +534,7 @@ git commit -m "test: verify recs push end to end against hosted worker"
 ### Task 9: Hosted frontend bootstrap, ClerkJS auth UI, server-side criteria persistence, onboarding shell
 
 **Files:**
+
 - Modify: `src/recs/web/index.html`
 - Modify: `src/recs/web/app.js`
 - Modify: `src/recs/web/styles.css`
@@ -516,6 +542,7 @@ git commit -m "test: verify recs push end to end against hosted worker"
 - Modify: `test/recs-server.test.ts`
 
 **Interfaces:**
+
 - Consumes hosted `/api/config`, `/api/me`, `/api/me/criteria`; ClerkJS v6 from `<clerkFrontendApi>/npm/@clerk/clerk-js@6/dist/browser.js`; local `/api/config → {hosted:false}`.
 - Frontend internal contracts (in `app.js`; keep local behavior unchanged):
   - `const CLERK_JS_MAJOR = "6"`; `let hostedMode = false; let hostedConfig = null; let clerk = null; let currentUser = null; let currentAccount = null;`
@@ -566,11 +593,13 @@ git commit -m "feat: add hosted auth shell and account-persisted criteria to rec
 ### Task 10: Hosted Profile sync panel — consent, token management, sync status, delete data, adaptive copy
 
 **Files:**
+
 - Modify: `src/recs/web/index.html`
 - Modify: `src/recs/web/app.js`
 - Modify: `src/recs/web/styles.css`
 
 **Interfaces:**
+
 - Consumes hosted `/api/me`, `/api/me/tokens` (GET/POST/DELETE), `/api/me/data` (DELETE); existing `showToast`, `apiGet`, `apiSend`, `fmtDateTime`, `renderView`, `loadProfile`, etc.
 - Profile panel markup (`#hosted-sync-section`, hidden locally) inside Profile view above profile content:
   - Heading "Sync from your computer"; disclosure paragraphs covering uploaded data (picks, titles, ratings attached to picks, profile aggregates, skips, filters), excluded data (site logins/cookies/config/raw exports), first-sync skip import, hosted skips thereafter, delete option, and "local database remains your full export".
@@ -594,6 +623,7 @@ Implement contract above. Ensure panel hidden and all hosted API calls skipped w
 - [ ] **Step 2: Verify local and hosted UI in browser**
 
 Run `node --check src/recs/web/app.js`; local flat/contrast browser audit still passes 13/13; hosted harness browser QA:
+
 - Profile sync panel visible, disclosure and consent checkbox visible for new user; creating token without checking consent shows validation error and no request; checking consent sends `consent:true, consentVersion:1`; reveal displays `msr_...` token and `MOVIESYNC_RECS_TOKEN=... moviesync recs push`; token list shows prefix only; after simulated reload reveal is gone and token list persists.
 - Second token creation hides consent row; revoke calls DELETE and list updates.
 - Delete data dialog cancel leaves data; confirm calls DELETE and returns to onboarding after reload.
@@ -617,11 +647,13 @@ git commit -m "feat: add hosted sync panel with consent and token management"
 ### Task 11: Documentation, deployment notes, full verification, PR
 
 **Files:**
+
 - Modify: `README.md`
 - Create: `.dev.vars.example` (no secrets; env names + placeholders)
 - Modify: `test/hosted-foundation.test.ts` if needed for header/doc consistency
 
 **Documentation content:**
+
 - README commands table: `moviesync recs push [--server <url>] [--token <token>]`; env `MOVIESYNC_RECS_SERVER`/`MOVIESYNC_RECS_TOKEN`; stable default server `https://recs.alexjust.xyz`; local `recs serve` behavior unchanged.
 - Hosted web app section: URL, sign in/up/account via Clerk Account Portal, per-account picks/filters/skips/profile, criteria persisted server-side, hosted skips account-owned (first sync imports local skips; local skips after that stay local), limits (2,000 picks/5,000 skips), privacy/consent, delete synced data, no site credentials stored, local DB remains full export.
 - Hosted API table additions (config/me/criteria/tokens/data/webhook/recommendations/titles/skipped/profile/meta/skip/sync start/batches/commit) and note local API unchanged.
@@ -639,6 +671,7 @@ git commit -m "feat: add hosted sync panel with consent and token management"
 - Note `wrangler.toml` placeholder `database_id`, `.dev.vars.example`, and no secrets committed.
 
 **Verification steps:**
+
 - [ ] **Step 1: Update README and add `.dev.vars.example`**
 
 Document all above; keep existing sections/tone and explicit non-breaking statement.
