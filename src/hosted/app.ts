@@ -1,11 +1,30 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { BadRequestError } from "../recs/query-params.ts";
-import { SnapshotValidationError } from "../recs/snapshot-validate.ts";
+import { SNAPSHOT_LIMITS } from "../recs/snapshot.ts";
+import {
+  SnapshotValidationError,
+  parseCriteriaBody,
+  parseTokenCreateBody,
+} from "../recs/snapshot-validate.ts";
 import type { AuthService } from "./auth.ts";
 import type { HostedEnv } from "./env.ts";
 import { HttpError } from "./errors.ts";
-import { HOSTED_SECURITY_HEADERS, NO_STORE_HEADERS } from "./http.ts";
+import {
+  HOSTED_SECURITY_HEADERS,
+  NO_STORE_HEADERS,
+  assertSameOriginJson,
+  readBoundedJson,
+  readBoundedText,
+} from "./http.ts";
+import {
+  createSyncToken,
+  getAccount,
+  listSyncTokens,
+  revokeSyncToken,
+  saveCriteria,
+  wipeUserData,
+} from "./repo-accounts.ts";
 
 export interface HostedAppOptions {
   authFor: (env: HostedEnv) => AuthService;
@@ -37,21 +56,24 @@ function methodNotAllowed(c: HostedContext, allow: string): Response {
 export function createHostedApp(options: HostedAppOptions) {
   const app = new Hono<HostedBindings>();
   const authFor = options.authFor;
+  const nowIso = (): string =>
+    (options.now ? options.now() : new Date()).toISOString();
 
   app.use("*", async (c, next) => {
     await next();
     applyHeaders(c.res);
   });
 
-  const attachAuth = async (
-    c: HostedContext,
-    next: () => Promise<void>,
-  ): Promise<void> => {
-    c.set("auth", authFor(c.env));
+  const requireClerk = async (c: HostedContext, next: () => Promise<void>) => {
+    const auth = authFor(c.env);
+    c.set("auth", auth);
+    const user = await auth.authenticate(c.req.raw);
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    c.set("userId", user.userId);
     await next();
   };
-  app.use("/api/me", attachAuth);
-  app.use("/api/me/*", attachAuth);
+  app.use("/api/me", requireClerk);
+  app.use("/api/me/*", requireClerk);
 
   app.get("/api/config", (c) =>
     c.json({
@@ -65,6 +87,99 @@ export function createHostedApp(options: HostedAppOptions) {
 
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.all("/api/health", (c) => methodNotAllowed(c, "GET"));
+
+  app.post("/api/webhooks/clerk", async (c) => {
+    const raw = await readBoundedText(c.req.raw, 128 * 1024);
+    const verifyRequest = new Request(
+      `${c.env.APP_ORIGIN}/api/webhooks/clerk`,
+      {
+        method: "POST",
+        headers: c.req.raw.headers,
+        body: raw,
+      },
+    );
+    const event = await authFor(c.env).verifyWebhook(verifyRequest);
+    if (!event) throw new HttpError(400, "Invalid webhook");
+    if (event.type === "user.deleted" && event.userId) {
+      await wipeUserData(c.env.DB, event.userId);
+    }
+    return c.json({ received: true });
+  });
+  app.all("/api/webhooks/clerk", (c) => methodNotAllowed(c, "POST"));
+
+  app.get("/api/me", async (c) => {
+    const userId = c.get("userId");
+    const user = await c.get("auth").getUser(userId);
+    const account = await getAccount(c.env.DB, userId);
+    return c.json({
+      user,
+      criteria: account?.criteria ?? "",
+      hasSnapshot: account?.activeUploadId != null,
+      lastSyncAt: account?.lastSyncAt ?? null,
+      syncConsentAt: account?.syncConsentAt ?? null,
+    });
+  });
+  app.all("/api/me", (c) => methodNotAllowed(c, "GET"));
+
+  app.put("/api/me/criteria", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const body = await readBoundedJson(
+      c.req.raw,
+      SNAPSHOT_LIMITS.maxCriteriaLength + 1024,
+    );
+    const criteria = parseCriteriaBody(body);
+    await saveCriteria(c.env.DB, c.get("userId"), criteria, nowIso());
+    return c.json({ criteria });
+  });
+  app.all("/api/me/criteria", (c) => methodNotAllowed(c, "PUT"));
+
+  app.get("/api/me/tokens", async (c) => {
+    const tokens = await listSyncTokens(c.env.DB, c.get("userId"));
+    return c.json({ tokens });
+  });
+  app.post("/api/me/tokens", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const body = await readBoundedJson(c.req.raw, 8192);
+    const parsed = parseTokenCreateBody(body);
+    const userId = c.get("userId");
+    const account = await getAccount(c.env.DB, userId);
+    const needsConsent = account?.syncConsentAt == null;
+    if (
+      needsConsent &&
+      !(
+        parsed.consent &&
+        parsed.consentVersion === SNAPSHOT_LIMITS.consentVersion
+      )
+    ) {
+      throw new HttpError(400, "Sync consent is required");
+    }
+    const result = await createSyncToken(
+      c.env.DB,
+      userId,
+      parsed.label,
+      needsConsent ? SNAPSHOT_LIMITS.consentVersion : null,
+      nowIso(),
+    );
+    return c.json(result);
+  });
+  app.all("/api/me/tokens", (c) => methodNotAllowed(c, "GET, POST"));
+
+  app.delete("/api/me/tokens/:id", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const id = c.req.param("id");
+    if (!id || id.length > 200) throw new HttpError(404, "Token not found");
+    const revoked = await revokeSyncToken(c.env.DB, c.get("userId"), id);
+    if (!revoked) throw new HttpError(404, "Token not found");
+    return c.json({ revoked: true });
+  });
+  app.all("/api/me/tokens/:id", (c) => methodNotAllowed(c, "DELETE"));
+
+  app.delete("/api/me/data", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    await wipeUserData(c.env.DB, c.get("userId"));
+    return c.json({ deleted: true });
+  });
+  app.all("/api/me/data", (c) => methodNotAllowed(c, "DELETE"));
 
   app.notFound((c) => {
     return applyHeaders(c.json({ error: "Not found" }, 404));
