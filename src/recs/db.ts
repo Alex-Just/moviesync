@@ -16,6 +16,15 @@ import {
 import { rowToRecommendation, rowToTitleMeta } from "./records.ts";
 import { buildHistoryProfile } from "./score.ts";
 import {
+  SNAPSHOT_LIMITS,
+  SNAPSHOT_SCHEMA_VERSION,
+  type RecsSnapshot,
+  type SnapshotManifest,
+  type SnapshotRating,
+  type SnapshotSkip,
+  type SnapshotSourceStatus,
+} from "./snapshot.ts";
+import {
   REC_SITE_BITS,
   REC_SITES,
   type HistoryProfile,
@@ -531,6 +540,101 @@ export class RecsStore {
       offset: filter.offset,
       items: rows.map((row) => rowToRecommendation(row)),
     };
+  }
+
+  /**
+   * Read-only export of the current account snapshot for hosted sync.
+   * Includes all current picks (including skipped ones), ratings attached to
+   * those picks, local skips, aggregate profile/meta, and no config or
+   * browser data.
+   */
+  exportRecsSnapshot(generatedAt = new Date().toISOString()): RecsSnapshot {
+    const recRows = this.db
+      .prepare(
+        `SELECT ${RECOMMENDATION_SELECT_COLUMNS}
+         FROM recommendations r JOIN titles t ON t.id = r.title_id
+         ORDER BY r.rank_score DESC, r.score DESC, t.title COLLATE NOCASE ASC, t.id ASC`,
+      )
+      .all() as Record<string, unknown>[];
+    const recommendations = recRows.map((row) => rowToRecommendation(row));
+
+    const ratingRows = this.db
+      .prepare(
+        `SELECT x.title_id, x.site, x.raw_value, x.normalized, x.observed_at
+         FROM ratings x JOIN recommendations r ON r.title_id = x.title_id
+         ORDER BY x.title_id ASC, x.site ASC`,
+      )
+      .all() as Record<string, unknown>[];
+    const ratings: SnapshotRating[] = ratingRows.map((row) => ({
+      titleId: String(row.title_id),
+      site: String(row.site) as RecSite,
+      rawValue: String(row.raw_value),
+      normalized: Number(row.normalized),
+      observedAt: String(row.observed_at),
+    }));
+
+    const skipRows = this.db
+      .prepare(
+        `SELECT title_id, skipped_at FROM skipped_titles
+         ORDER BY skipped_at DESC, title_id ASC`,
+      )
+      .all() as Record<string, unknown>[];
+    const skips: SnapshotSkip[] = skipRows.map((row) => ({
+      titleId: String(row.title_id),
+      skippedAt: String(row.skipped_at),
+    }));
+
+    if (recommendations.length > SNAPSHOT_LIMITS.maxRecommendations) {
+      throw new Error(
+        `Snapshot too large: ${recommendations.length} recommendations exceeds limit ${SNAPSHOT_LIMITS.maxRecommendations}`,
+      );
+    }
+    if (ratings.length > SNAPSHOT_LIMITS.maxRatings) {
+      throw new Error(
+        `Snapshot too large: ${ratings.length} ratings exceeds limit ${SNAPSHOT_LIMITS.maxRatings}`,
+      );
+    }
+    if (skips.length > SNAPSHOT_LIMITS.maxSkips) {
+      throw new Error(
+        `Snapshot too large: ${skips.length} skips exceeds limit ${SNAPSHOT_LIMITS.maxSkips}`,
+      );
+    }
+
+    const meta = this.getMetaData();
+    const sourceStatuses: SnapshotSourceStatus[] =
+      this.listSourceStatuses().map((status) => {
+        const out: SnapshotSourceStatus = {
+          task: status.task,
+          ok: status.ok,
+          lastAttemptAt: status.lastAttemptAt,
+          itemCount: status.itemCount,
+        };
+        if (status.lastSuccessAt !== undefined) {
+          out.lastSuccessAt = status.lastSuccessAt;
+        }
+        if (status.error !== undefined) {
+          out.error = status.error.slice(0, 300);
+        }
+        return out;
+      });
+    const manifest: SnapshotManifest = {
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      generatedAt,
+      counts: {
+        recommendations: recommendations.length,
+        ratings: ratings.length,
+        skips: skips.length,
+      },
+      meta: {
+        totalTitles: meta.totalTitles,
+        totalRatings: meta.totalRatings,
+        lastRefreshAt: meta.lastRefreshAt,
+        recommendationsUpdatedAt: meta.recommendationsUpdatedAt,
+        sourceStatuses,
+      },
+      profile: this.getProfile(),
+    };
+    return { manifest, recommendations, ratings, skips };
   }
 
   /**
