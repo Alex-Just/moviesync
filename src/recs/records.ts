@@ -73,8 +73,15 @@ export function rowToRecommendation(
   const runtime = optionalNumber(row.runtime);
   if (runtime !== undefined) meta.runtime = runtime;
   meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
-  const signals = parseJson<RecSignals>(row.signals, {});
-  const countries = (signals.kp?.countries ?? []).filter(
+  const parsedSignals = parseJson<unknown>(row.signals, {});
+  const signals: RecSignals =
+    typeof parsedSignals === "object" &&
+    parsedSignals !== null &&
+    !Array.isArray(parsedSignals)
+      ? (parsedSignals as RecSignals)
+      : {};
+  const rawCountries: unknown = signals.kp?.countries;
+  const countries = (Array.isArray(rawCountries) ? rawCountries : []).filter(
     (country): country is string =>
       typeof country === "string" && country.trim() !== "",
   );

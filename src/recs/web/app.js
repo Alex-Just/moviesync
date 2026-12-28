@@ -2737,6 +2737,16 @@ function justwatchUrlFor(title) {
   return `https://www.justwatch.com/us/search?q=${encodeURIComponent(query)}`;
 }
 
+function rutrackerUrlFor(title) {
+  if (title.kind === "tv") return undefined;
+  const name =
+    (typeof title.title === "string" && title.title.trim()) ||
+    (typeof title.originalTitle === "string" && title.originalTitle.trim()) ||
+    "";
+  if (name === "") return undefined;
+  return `https://rutracker.org/forum/tracker.php?f=1457&nm=${encodeURIComponent(name)}`;
+}
+
 function critickerSearchUrlFor(title) {
   const rawTitles = [title.originalTitle, title.title]
     .filter((value) => typeof value === "string")
@@ -2770,6 +2780,7 @@ function buildDetailLinks(title, signals) {
     links.push({ label, href, watch });
   };
   add("JustWatch", justwatchUrlFor(title), true);
+  add("RuTracker", rutrackerUrlFor(title));
   const imdbId = title.imdbId || signals.imdb?.tt;
   if (imdbId) add("IMDb", `https://www.imdb.com/title/${imdbId}/`);
   if (signals.ml)
@@ -2978,6 +2989,26 @@ function renderDetail(detail) {
   els.detailBody.scrollTop = 0;
 }
 
+function isTransientDetailError(error) {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.message === "Internal server error" ||
+    error.message === unreachableMessage() ||
+    /^Request failed with HTTP 5\d\d$/.test(error.message)
+  );
+}
+
+async function fetchTitleDetail(id) {
+  const path = `/api/titles/${encodeURIComponent(id)}`;
+  try {
+    return await apiGet(path);
+  } catch (error) {
+    if (!isTransientDetailError(error)) throw error;
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
+    return apiGet(path);
+  }
+}
+
 async function openDetail(id, trigger) {
   lastTrigger = trigger || document.activeElement;
   setChildren(
@@ -2989,7 +3020,7 @@ async function openDetail(id, trigger) {
     document.body.classList.add("modal-open");
   }
   try {
-    const detail = await apiGet(`/api/titles/${encodeURIComponent(id)}`);
+    const detail = await fetchTitleDetail(id);
     if (!els.detailDialog.open) return;
     renderDetail(detail);
   } catch (error) {
@@ -3003,6 +3034,18 @@ async function openDetail(id, trigger) {
           text: "Couldn't load details",
         }),
         h("p", { class: "detail-plot", text: errorMessage(error) }),
+        h("div", { class: "detail-links" }, [
+          h("button", {
+            class: "detail-link",
+            type: "button",
+            text: "Retry",
+            events: {
+              click: () => {
+                void openDetail(id, trigger);
+              },
+            },
+          }),
+        ]),
       ]),
     );
   }

@@ -156,6 +156,69 @@ function makeBobSnapshot(): RecsSnapshot {
   };
 }
 
+function failOnceDetailDb(base: D1Database): D1Database {
+  type Values = Array<string | number | null>;
+  let failed = false;
+  const makeStatement = (sql: string, values: Values = []) => ({
+    bind: (...next: Values) => makeStatement(sql, next),
+    first: async (column?: string) => {
+      if (!failed && sql.includes("FROM user_titles")) {
+        failed = true;
+        throw new Error("D1_ERROR: transient read failure");
+      }
+      return base
+        .prepare(sql)
+        .bind(...values)
+        .first(column);
+    },
+    all: async () =>
+      base
+        .prepare(sql)
+        .bind(...values)
+        .all(),
+    run: async () =>
+      base
+        .prepare(sql)
+        .bind(...values)
+        .run(),
+    __sql: sql,
+    __values: values,
+  });
+  const wrapped = {
+    prepare: (sql: string) => makeStatement(sql),
+    batch: async (statements: Array<ReturnType<typeof makeStatement>>) =>
+      base.batch(
+        statements.map((statement) =>
+          base.prepare(statement.__sql).bind(...statement.__values),
+        ),
+      ),
+  };
+  return wrapped as unknown as D1Database;
+}
+
+test("hosted title details retry once after a transient read failure", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  const store = makeFixtureStore();
+  try {
+    const snapshot = makeFixtureSnapshot(store);
+    const sync = await createSyncTokenViaApi(ctx, "alice");
+    await seedActiveSnapshot(ctx, sync.token, snapshot);
+    ctx.env.DB = failOnceDetailDb(ctx.db.db);
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      const res = await getJson(ctx, "/api/titles/tt0000001");
+      assert.equal(res.status, 200);
+      assert.equal(res.body.title.title, "The Matrix");
+    } finally {
+      console.error = originalError;
+    }
+  } finally {
+    store.close();
+    ctx.close();
+  }
+});
+
 test("hosted recommendations match local query semantics across filters, sorts, and paging", async () => {
   const ctx = createHostedTestApp({ now: () => new Date(NOW) });
   const store = makeFixtureStore();
