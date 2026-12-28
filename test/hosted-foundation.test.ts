@@ -50,6 +50,10 @@ test("hosted security headers match the Pages _headers file and differ from loca
   const csp = HOSTED_SECURITY_HEADERS["content-security-policy"];
   assert.ok(csp);
   assert.match(csp, /https:\/\/clerk\.recs\.alexjust\.xyz/);
+  assert.match(
+    csp,
+    /script-src 'self' https:\/\/clerk\.recs\.alexjust\.xyz https:\/\/challenges\.cloudflare\.com https:\/\/\*\.protect\.clerk\.com;/,
+  );
   assert.match(csp, /style-src 'self' 'unsafe-inline'/);
   assert.match(csp, /img-src 'self' https: data: https:\/\/img\.clerk\.com/);
   assert.match(csp, /worker-src 'self' blob:/);

@@ -1,7 +1,7 @@
 import { HttpError } from "./errors.ts";
 
 export const HOSTED_CSP =
-  "default-src 'self'; script-src 'self' https://clerk.recs.alexjust.xyz https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: https://img.clerk.com; connect-src 'self' https://clerk.recs.alexjust.xyz https://*.protect.clerk.com:*; frame-src 'self' https://challenges.cloudflare.com https://*.protect.clerk.com; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'";
+  "default-src 'self'; script-src 'self' https://clerk.recs.alexjust.xyz https://challenges.cloudflare.com https://*.protect.clerk.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: https://img.clerk.com; connect-src 'self' https://clerk.recs.alexjust.xyz https://*.protect.clerk.com:*; frame-src 'self' https://challenges.cloudflare.com https://*.protect.clerk.com; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'";
 
 export const HOSTED_SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": HOSTED_CSP,
