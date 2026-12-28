@@ -207,6 +207,26 @@ const els = {
   profileDecades: document.getElementById("profile-decades"),
   profileStatuses: document.getElementById("profile-statuses"),
   profileRefreshNote: document.getElementById("profile-refresh-note"),
+  syncSection: document.getElementById("hosted-sync-section"),
+  syncStatus: document.getElementById("sync-status"),
+  tokenForm: document.getElementById("token-form"),
+  tokenLabel: document.getElementById("token-label"),
+  syncConsentRow: document.getElementById("sync-consent-row"),
+  syncConsent: document.getElementById("sync-consent"),
+  createTokenButton: document.getElementById("create-token-button"),
+  syncTokenError: document.getElementById("sync-token-error"),
+  tokenReveal: document.getElementById("token-reveal"),
+  tokenRevealValue: document.getElementById("token-reveal-value"),
+  tokenCommand: document.getElementById("token-command"),
+  copyTokenCommand: document.getElementById("copy-token-command"),
+  dismissTokenReveal: document.getElementById("dismiss-token-reveal"),
+  tokenList: document.getElementById("token-list"),
+  deleteDataButton: document.getElementById("delete-data-button"),
+  deleteDataDialog: document.getElementById("delete-data-dialog"),
+  cancelDeleteDataButton: document.getElementById("cancel-delete-data-button"),
+  confirmDeleteDataButton: document.getElementById(
+    "confirm-delete-data-button",
+  ),
   detailDialog: document.getElementById("detail-dialog"),
   detailBody: document.getElementById("detail-body"),
   detailClose: document.getElementById("detail-close"),
@@ -2379,6 +2399,7 @@ function showProfileError(message) {
 
 async function loadProfile() {
   els.profileError.hidden = true;
+  if (hostedMode) void loadHostedSyncPanel();
   try {
     const [profileData, metadata] = await Promise.all([
       apiGet("/api/profile"),
@@ -2455,6 +2476,7 @@ async function loadSkipped() {
 async function reloadAll() {
   els.reloadButton.classList.add("is-spinning");
   try {
+    if (hostedMode) await refreshHostedAccount();
     await loadMeta();
     if (state.view === "profile") {
       await loadProfile();
@@ -2521,6 +2543,34 @@ function bindEvents() {
   els.onboardingProfileButton.addEventListener("click", () =>
     setView("profile"),
   );
+  els.tokenForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void createHostedToken();
+  });
+  els.tokenList.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest("button[data-token-id]");
+    if (!button) return;
+    void revokeHostedToken(button.dataset.tokenId ?? "");
+  });
+  els.copyTokenCommand.addEventListener("click", () => {
+    void copyTokenCommand();
+  });
+  els.dismissTokenReveal.addEventListener("click", () => {
+    hideTokenReveal();
+    els.tokenLabel?.focus();
+  });
+  els.deleteDataButton.addEventListener("click", () => openDeleteDataDialog());
+  els.cancelDeleteDataButton.addEventListener("click", () => {
+    if (els.deleteDataDialog.open) els.deleteDataDialog.close();
+  });
+  els.confirmDeleteDataButton.addEventListener("click", () => {
+    void confirmDeleteHostedData();
+  });
+  els.deleteDataDialog.addEventListener("click", (event) => {
+    if (event.target === els.deleteDataDialog) els.deleteDataDialog.close();
+  });
   els.retryButton.addEventListener("click", () => reloadAll());
   els.profileRetryButton.addEventListener("click", () => loadProfile());
   els.skippedRetryButton.addEventListener("click", () => loadSkipped());
@@ -2742,6 +2792,7 @@ function applyHostedCopy() {
     els.footerNote.textContent =
       "Synced from your local Moviesync app, read-only";
   }
+  if (els.syncSection) els.syncSection.hidden = false;
 }
 
 function applyOnboardingState() {
@@ -2824,6 +2875,8 @@ function showSignedOutView(message) {
   if (els.accountBar) els.accountBar.hidden = true;
   if (els.hostedOnboarding) els.hostedOnboarding.hidden = true;
   if (els.picksView) els.picksView.classList.remove("is-onboarding");
+  if (els.syncSection) els.syncSection.hidden = true;
+  if (els.deleteDataDialog?.open) els.deleteDataDialog.close();
   if (els.signedOutMessage) {
     els.signedOutMessage.textContent =
       message ||
@@ -2853,6 +2906,232 @@ function showSignedInShell() {
   if (els.shell) els.shell.classList.remove("is-signed-out");
   if (els.signedOutView) els.signedOutView.hidden = true;
   applyHostedCopy();
+}
+
+async function refreshHostedAccount() {
+  if (!hostedMode) return null;
+  try {
+    const me = await apiGet("/api/me");
+    currentAccount = me;
+    if (me.user) currentUser = me.user;
+    renderAccountBar();
+    applyOnboardingState();
+    return me;
+  } catch {
+    return null;
+  }
+}
+
+function renderSyncStatus(account) {
+  if (!els.syncStatus) return;
+  els.syncStatus.textContent = account.lastSyncAt
+    ? `Last synced ${fmtFullDateTime(account.lastSyncAt)}.`
+    : "No snapshot synced yet.";
+}
+
+function renderConsentRow(account) {
+  if (!els.syncConsentRow || !els.syncConsent) return;
+  const needsConsent = !account.syncConsentAt;
+  els.syncConsentRow.hidden = !needsConsent;
+  els.syncConsent.disabled = !needsConsent;
+}
+
+function renderTokens(tokens) {
+  if (!els.tokenList) return;
+  if (!Array.isArray(tokens) || tokens.length === 0) {
+    els.tokenList.replaceChildren(
+      h("p", { class: "token-empty", text: "No CLI tokens yet." }),
+    );
+    return;
+  }
+  const list = h("ul", { class: "token-items" });
+  for (const token of tokens) {
+    const prefix = String(token.prefix ?? "");
+    const label = String(token.label ?? "CLI token");
+    const created = fmtDateTime(token.createdAt);
+    const used = token.lastUsedAt
+      ? `Last used ${fmtDateTime(token.lastUsedAt)}`
+      : "Never used";
+    const revokeButton = h("button", {
+      class: "btn token-revoke",
+      attrs: {
+        type: "button",
+        "data-token-id": String(token.id ?? ""),
+        "aria-label": `Revoke token ${label} (${prefix}…)`,
+      },
+      text: "Revoke",
+    });
+    list.appendChild(
+      h("li", { class: "token-row" }, [
+        h("div", { class: "token-meta" }, [
+          h("span", { class: "token-prefix", text: `${prefix}…` }),
+          h("span", { class: "token-label", text: label }),
+          h("span", {
+            class: "token-dates",
+            text: `Created ${created} · ${used}`,
+          }),
+        ]),
+        revokeButton,
+      ]),
+    );
+  }
+  els.tokenList.replaceChildren(list);
+}
+
+function clearTokenError() {
+  if (!els.syncTokenError) return;
+  els.syncTokenError.textContent = "";
+  els.syncTokenError.hidden = true;
+}
+
+function showTokenError(message) {
+  if (!els.syncTokenError) return;
+  els.syncTokenError.textContent = message;
+  els.syncTokenError.hidden = false;
+}
+
+function hideTokenReveal() {
+  if (!els.tokenReveal) return;
+  els.tokenReveal.hidden = true;
+  if (els.tokenRevealValue) els.tokenRevealValue.textContent = "";
+  if (els.tokenCommand) els.tokenCommand.textContent = "";
+  if (els.copyTokenCommand) els.copyTokenCommand.textContent = "Copy command";
+}
+
+function showTokenReveal(token) {
+  if (!els.tokenReveal || !els.tokenRevealValue || !els.tokenCommand) return;
+  els.tokenRevealValue.textContent = token;
+  els.tokenCommand.textContent = `MOVIESYNC_RECS_TOKEN=${token} moviesync recs push`;
+  els.copyTokenCommand.textContent = "Copy command";
+  els.tokenReveal.hidden = false;
+}
+
+async function loadHostedSyncPanel() {
+  if (!hostedMode) return;
+  try {
+    const me = await apiGet("/api/me");
+    currentAccount = me;
+    if (me.user) currentUser = me.user;
+    renderAccountBar();
+    applyOnboardingState();
+    renderSyncStatus(me);
+    renderConsentRow(me);
+    const tokensData = await apiGet("/api/me/tokens");
+    renderTokens(tokensData.tokens ?? []);
+  } catch (error) {
+    if (!els.shell?.classList.contains("is-signed-out")) {
+      showToast(errorMessage(error));
+    }
+  }
+}
+
+async function createHostedToken() {
+  if (!hostedMode || !els.tokenForm) return;
+  clearTokenError();
+  const needsConsent = !els.syncConsentRow.hidden;
+  if (needsConsent && !els.syncConsent.checked) {
+    showTokenError("Please confirm the sync disclosure first.");
+    els.syncConsent.focus();
+    return;
+  }
+  const label = els.tokenLabel.value.trim();
+  const body = {
+    ...(label !== "" ? { label } : {}),
+    ...(needsConsent ? { consent: true, consentVersion: 1 } : {}),
+  };
+  els.createTokenButton.disabled = true;
+  try {
+    const result = await apiSend("/api/me/tokens", "POST", body);
+    showTokenReveal(result.token);
+    els.tokenLabel.value = "";
+    await loadHostedSyncPanel();
+  } catch (error) {
+    if (!els.shell?.classList.contains("is-signed-out")) {
+      showTokenError(errorMessage(error));
+    }
+  } finally {
+    els.createTokenButton.disabled = false;
+  }
+}
+
+async function revokeHostedToken(tokenId) {
+  if (!hostedMode || !tokenId) return;
+  try {
+    await apiSend(`/api/me/tokens/${encodeURIComponent(tokenId)}`, "DELETE");
+    await loadHostedSyncPanel();
+    showToast("Token revoked.");
+  } catch (error) {
+    showToast(errorMessage(error));
+  }
+}
+
+let copyResetTimer = 0;
+
+function showCopiedFeedback() {
+  if (!els.copyTokenCommand) return;
+  els.copyTokenCommand.textContent = "Copied";
+  window.clearTimeout(copyResetTimer);
+  copyResetTimer = window.setTimeout(() => {
+    if (els.copyTokenCommand) {
+      els.copyTokenCommand.textContent = "Copy command";
+    }
+  }, 2000);
+}
+
+async function copyTokenCommand() {
+  const command = els.tokenCommand?.textContent ?? "";
+  if (command === "") return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(command);
+      showCopiedFeedback();
+      return;
+    }
+  } catch {
+    // Fall through to selection-based copy.
+  }
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(els.tokenCommand);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    if (document.execCommand?.("copy")) {
+      showCopiedFeedback();
+      return;
+    }
+  } catch {
+    // Ignore and show manual-copy hint below.
+  }
+  showToast("Select the command and copy it manually.");
+}
+
+function openDeleteDataDialog() {
+  if (!hostedMode || !els.deleteDataDialog) return;
+  if (typeof els.deleteDataDialog.showModal === "function") {
+    els.deleteDataDialog.showModal();
+  } else if (
+    window.confirm(
+      "Delete all synced Moviesync data from this account? Your local database is untouched.",
+    )
+  ) {
+    void confirmDeleteHostedData();
+  }
+}
+
+async function confirmDeleteHostedData() {
+  if (!hostedMode) return;
+  els.confirmDeleteDataButton.disabled = true;
+  try {
+    await apiSend("/api/me/data", "DELETE");
+    if (els.deleteDataDialog.open) els.deleteDataDialog.close();
+    window.location.reload();
+  } catch (error) {
+    if (els.deleteDataDialog.open) els.deleteDataDialog.close();
+    showToast(errorMessage(error));
+  } finally {
+    els.confirmDeleteDataButton.disabled = false;
+  }
 }
 
 async function signOutHosted() {

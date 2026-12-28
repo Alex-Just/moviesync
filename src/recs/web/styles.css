@@ -2521,6 +2521,250 @@ input[type="number"] {
   }
 }
 
+.sync-panel {
+  margin: 0 0 22px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.sync-panel h2 {
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  color: var(--text);
+}
+
+.sync-subtitle {
+  margin-top: 20px;
+  color: var(--text-soft);
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.sync-disclosure {
+  max-width: 900px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.sync-status {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-soft);
+  font-size: 0.84rem;
+}
+
+.token-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+
+.token-form .field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.token-form .banner {
+  flex: 1 1 100%;
+  margin-bottom: 0;
+}
+
+.consent-row {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.consent-row input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.token-reveal {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.token-reveal-warning {
+  color: var(--accent-strong);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.token-value,
+.token-command {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.token-command-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.token-command-row .token-command {
+  flex: 1 1 320px;
+  margin-top: 0;
+}
+
+.token-reveal .btn {
+  margin-top: 10px;
+}
+
+.token-command-row .btn {
+  margin-top: 0;
+}
+
+.token-list {
+  margin-top: 10px;
+}
+
+.token-empty {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.token-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.token-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.token-prefix {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.token-label {
+  color: var(--text-soft);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.token-dates {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.token-revoke {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 0.8rem;
+}
+
+.danger-zone {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.danger-zone p {
+  max-width: 760px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.btn-danger {
+  border-color: #7d454c;
+  background: #3a2327;
+  color: #ffd7da;
+}
+
+.btn-danger:hover {
+  border-color: #9a5860;
+  background: #4a2b30;
+}
+
+.confirm-dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(7, 10, 14, 0.72);
+}
+
+.confirm-dialog h2 {
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+}
+
+.confirm-dialog p {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1080px) {
