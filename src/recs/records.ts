@@ -1,0 +1,74 @@
+import { justwatchSearchUrl } from "./links.ts";
+import { optionalNumber, parseJson } from "./query.ts";
+import type {
+  RecommendationRecord,
+  RecSignals,
+  RecTitleMeta,
+} from "./types.ts";
+
+export function rowToTitleMeta(row: Record<string, unknown>): RecTitleMeta {
+  const meta: RecTitleMeta = {
+    id: String(row.id),
+    title: String(row.title),
+    kind: row.kind === "tv" ? "tv" : "film",
+    genres: parseJson<string[]>(row.genres, []),
+    plot: row.plot != null ? String(row.plot) : "",
+  };
+  if (row.original_title != null)
+    meta.originalTitle = String(row.original_title);
+  const year = optionalNumber(row.year);
+  if (year !== undefined) meta.year = year;
+  if (row.imdb_id != null) meta.imdbId = String(row.imdb_id);
+  if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
+  const runtime = optionalNumber(row.runtime);
+  if (runtime !== undefined) meta.runtime = runtime;
+  meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
+  return meta;
+}
+
+export function rowToRecommendation(
+  row: Record<string, unknown>,
+): RecommendationRecord {
+  const meta: RecTitleMeta = {
+    id: String(row.title_id),
+    title: String(row.title),
+    kind: row.kind === "tv" ? "tv" : "film",
+    genres: parseJson<string[]>(row.genres, []),
+    plot: row.plot != null ? String(row.plot) : "",
+  };
+  if (row.original_title != null)
+    meta.originalTitle = String(row.original_title);
+  const year = optionalNumber(row.year);
+  if (year !== undefined) meta.year = year;
+  if (row.imdb_id != null) meta.imdbId = String(row.imdb_id);
+  if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
+  const runtime = optionalNumber(row.runtime);
+  if (runtime !== undefined) meta.runtime = runtime;
+  meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
+  const signals = parseJson<RecSignals>(row.signals, {});
+  const countries = (signals.kp?.countries ?? []).filter(
+    (country): country is string =>
+      typeof country === "string" && country.trim() !== "",
+  );
+  if (countries.length > 0) meta.countries = [...new Set(countries)];
+  const baseSourceCount = [
+    signals.ml,
+    signals.cr,
+    signals.kp,
+    signals.imdb,
+    signals.ms,
+  ].filter((signal) => signal != null).length;
+  const record: RecommendationRecord = {
+    title: meta,
+    signals,
+    rankScore: Number(row.rank_score),
+    score: Number(row.score),
+    baseScore: Number(row.base_score),
+    sourceCount: Number(row.source_count),
+    baseSourceCount,
+    updatedAt: String(row.updated_at),
+  };
+  const quality = optionalNumber(row.quality);
+  if (quality !== undefined) record.quality = quality;
+  return record;
+}

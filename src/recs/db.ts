@@ -1,12 +1,23 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { justwatchSearchUrl } from "./links.ts";
+import {
+  buildMetaData,
+  type MetaRecommendationRow,
+  type RecsMeta,
+} from "./meta.ts";
+import {
+  buildRecommendationFilter,
+  genresText,
+  optionalNumber,
+  parseJson,
+  RECOMMENDATION_SELECT_COLUMNS,
+} from "./query.ts";
+import { rowToRecommendation, rowToTitleMeta } from "./records.ts";
 import { buildHistoryProfile } from "./score.ts";
 import {
   REC_SITE_BITS,
   REC_SITES,
-  REC_SITE_LABELS,
   type HistoryProfile,
   type LetterboxdSeed,
   type ProfileRatingInput,
@@ -14,7 +25,6 @@ import {
   type RecKind,
   type RecSignals,
   type RecSite,
-  type RecSort,
   type RecommendationPage,
   type RecommendationRecord,
   type RecommendationsQuery,
@@ -23,55 +33,6 @@ import {
   type StoredSourceItem,
 } from "./types.ts";
 import type { Site } from "../scales.ts";
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
-function normGenre(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-function genresText(genres: string[]): string {
-  const tokens = [
-    ...new Set(genres.map(normGenre).filter((genre) => genre !== "")),
-  ];
-  return tokens.length > 0 ? `|${tokens.join("|")}|` : "";
-}
-
-function parseJson<T>(value: unknown, fallback: T): T {
-  if (typeof value !== "string") return fallback;
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function optionalNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "bigint") return Number(value);
-  return undefined;
-}
-
-function clampInt(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.max(min, Math.min(max, Math.trunc(value)));
-}
-
-const SORTS: Record<RecSort, string> = {
-  score:
-    "r.rank_score DESC, r.score DESC, COALESCE(r.quality, 0) DESC, t.title COLLATE NOCASE ASC, t.id ASC",
-  year_desc:
-    "t.year IS NULL ASC, t.year DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC",
-  year_asc:
-    "t.year IS NULL ASC, t.year ASC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC",
-  title: "t.title COLLATE NOCASE ASC, r.rank_score DESC, t.id ASC",
-  community:
-    "r.quality IS NULL ASC, r.quality DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC",
-  sources:
-    "r.source_count DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC",
-};
 
 export class RecsStore {
   private readonly db: DatabaseSync;
@@ -540,216 +501,35 @@ export class RecsStore {
   }
 
   queryRecommendations(query: RecommendationsQuery = {}): RecommendationPage {
-    const limit = clampInt(query.limit ?? 50, 1, 100);
-    const offset = clampInt(query.offset ?? 0, 0, Number.MAX_SAFE_INTEGER);
-    const where: string[] = [
+    const filter = buildRecommendationFilter(query);
+    const where = [
       "NOT EXISTS (SELECT 1 FROM skipped_titles s WHERE s.title_id = r.title_id)",
+      ...filter.where,
     ];
-    const params: (string | number)[] = [];
-
-    if (query.q && query.q.trim() !== "") {
-      const pattern = `%${escapeLike(query.q.trim())}%`;
-      where.push(
-        "(t.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(t.original_title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
-      );
-      params.push(pattern, pattern);
-    }
-    if (query.kind === "film" || query.kind === "tv") {
-      where.push("t.kind = ?");
-      params.push(query.kind);
-    }
-    if (query.after !== undefined && Number.isFinite(query.after)) {
-      where.push("t.year IS NOT NULL AND t.year > ?");
-      params.push(Math.trunc(query.after));
-    }
-    if (query.before !== undefined && Number.isFinite(query.before)) {
-      where.push("t.year IS NOT NULL AND t.year < ?");
-      params.push(Math.trunc(query.before));
-    }
-    if (query.year !== undefined && Number.isFinite(query.year)) {
-      where.push("t.year = ?");
-      params.push(Math.trunc(query.year));
-    }
-    if (query.yearFrom !== undefined && Number.isFinite(query.yearFrom)) {
-      where.push("t.year IS NOT NULL AND t.year >= ?");
-      params.push(Math.trunc(query.yearFrom));
-    }
-    if (query.yearTo !== undefined && Number.isFinite(query.yearTo)) {
-      where.push("t.year IS NOT NULL AND t.year <= ?");
-      params.push(Math.trunc(query.yearTo));
-    }
-    if (query.decade !== undefined && Number.isFinite(query.decade)) {
-      const start = Math.floor(query.decade / 10) * 10;
-      where.push("t.year IS NOT NULL AND t.year >= ? AND t.year <= ?");
-      params.push(start, start + 9);
-    }
-    const includeGenres: string[] = [];
-    const addGenre = (value: string | undefined): void => {
-      if (!value) return;
-      const token = normGenre(value);
-      if (token !== "" && !includeGenres.includes(token))
-        includeGenres.push(token);
-    };
-    addGenre(query.genre);
-    for (const value of query.genres ?? []) addGenre(value);
-    if (includeGenres.length > 0) {
-      if (query.genreMode === "all") {
-        for (const token of includeGenres) {
-          where.push("r.genres_text LIKE ? ESCAPE '\\'");
-          params.push(`%|${escapeLike(token)}|%`);
-        }
-      } else {
-        where.push(
-          `(${includeGenres.map(() => "r.genres_text LIKE ? ESCAPE '\\'").join(" OR ")})`,
-        );
-        for (const token of includeGenres) {
-          params.push(`%|${escapeLike(token)}|%`);
-        }
-      }
-    }
-    const excludeGenres = [
-      ...new Set(
-        (query.excludeGenres ?? [])
-          .map(normGenre)
-          .filter((token) => token !== ""),
-      ),
-    ];
-    for (const token of excludeGenres) {
-      where.push("r.genres_text NOT LIKE ? ESCAPE '\\'");
-      params.push(`%|${escapeLike(token)}|%`);
-    }
-    const uniqueCountries = (values: string[] | undefined): string[] => {
-      const seen = new Set<string>();
-      const out: string[] = [];
-      for (const raw of values ?? []) {
-        const country = raw.trim();
-        if (country === "") continue;
-        const key = country.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(country);
-      }
-      return out;
-    };
-    const countries = uniqueCountries(query.countries);
-    if (countries.length > 0) {
-      where.push(
-        `EXISTS (SELECT 1 FROM json_each(r.signals, '$.kp.countries') WHERE json_each.value COLLATE NOCASE IN (${countries.map(() => "?").join(", ")}))`,
-      );
-      params.push(...countries);
-    }
-    const excludeCountries = uniqueCountries(query.excludeCountries);
-    for (const country of excludeCountries) {
-      where.push(
-        "NOT EXISTS (SELECT 1 FROM json_each(r.signals, '$.kp.countries') WHERE json_each.value COLLATE NOCASE = ?)",
-      );
-      params.push(country);
-    }
-    const addSignalRange = (
-      path: string,
-      min: number | undefined,
-      max: number | undefined,
-    ): void => {
-      const expr = `json_extract(r.signals, '${path}')`;
-      if (min !== undefined && Number.isFinite(min)) {
-        where.push(`${expr} >= ?`);
-        params.push(min);
-      }
-      if (max !== undefined && Number.isFinite(max)) {
-        where.push(`${expr} <= ?`);
-        params.push(max);
-      }
-    };
-    addSignalRange("$.imdb.rating", query.minImdbRating, query.maxImdbRating);
-    addSignalRange("$.kp.rating", query.minKpRating, query.maxKpRating);
-    addSignalRange("$.cr.psi", query.minCritickerPsi, query.maxCritickerPsi);
-    addSignalRange("$.ml.avg", query.minMlAvg, query.maxMlAvg);
-    addSignalRange("$.ms.percent", query.minMsPercent, query.maxMsPercent);
-    if (query.minQuality !== undefined && Number.isFinite(query.minQuality)) {
-      where.push("r.quality IS NOT NULL AND r.quality >= ?");
-      params.push(query.minQuality);
-    }
-    if (query.maxQuality !== undefined && Number.isFinite(query.maxQuality)) {
-      where.push("r.quality IS NOT NULL AND r.quality <= ?");
-      params.push(query.maxQuality);
-    }
-    if (query.minVotes !== undefined && Number.isFinite(query.minVotes)) {
-      const votes = Math.trunc(query.minVotes);
-      switch (query.votesSource ?? "any") {
-        case "imdb":
-          where.push("json_extract(r.signals, '$.imdb.votes') >= ?");
-          params.push(votes);
-          break;
-        case "movielens":
-          where.push("json_extract(r.signals, '$.ml.numRatings') >= ?");
-          params.push(votes);
-          break;
-        case "myshows":
-          where.push("json_extract(r.signals, '$.ms.voted') >= ?");
-          params.push(votes);
-          break;
-        default:
-          where.push(
-            "MAX(COALESCE(json_extract(r.signals, '$.imdb.votes'), 0), COALESCE(json_extract(r.signals, '$.ml.numRatings'), 0), COALESCE(json_extract(r.signals, '$.ms.voted'), 0)) >= ?",
-          );
-          params.push(votes);
-      }
-    }
-    if (query.minScore !== undefined && Number.isFinite(query.minScore)) {
-      where.push("r.score >= ?");
-      params.push(query.minScore);
-    }
-    if (query.maxScore !== undefined && Number.isFinite(query.maxScore)) {
-      where.push("r.score <= ?");
-      params.push(query.maxScore);
-    }
-    if (
-      query.minSources !== undefined &&
-      Number.isFinite(query.minSources) &&
-      query.minSources > 0
-    ) {
-      where.push("r.source_count >= ?");
-      params.push(Math.trunc(query.minSources));
-    }
-    const requestedSources = (query.sources ?? []).filter((site) =>
-      REC_SITES.includes(site),
-    );
-    if (requestedSources.length > 0) {
-      let mask = 0;
-      for (const site of requestedSources) mask |= REC_SITE_BITS[site];
-      if (query.sourceMode === "all") {
-        where.push("(r.site_mask & ?) = ?");
-        params.push(mask, mask);
-      } else {
-        where.push("(r.site_mask & ?) != 0");
-        params.push(mask);
-      }
-    }
-
-    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const whereSql = `WHERE ${where.join(" AND ")}`;
     const totalRow = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM recommendations r JOIN titles t ON t.id = r.title_id ${whereSql}`,
       )
-      .get(...params) as { n?: unknown } | undefined;
+      .get(...filter.params) as { n?: unknown } | undefined;
     const total = Number(totalRow?.n) || 0;
-    const sort = query.sort && query.sort in SORTS ? query.sort : "score";
-    const orderSql = SORTS[sort as RecSort];
     const rows = this.db
       .prepare(
-        `SELECT r.*, t.title, t.original_title, t.year, t.kind, t.imdb_id,
-                t.genres, t.plot, t.poster_url, t.runtime
+        `SELECT ${RECOMMENDATION_SELECT_COLUMNS}
          FROM recommendations r JOIN titles t ON t.id = r.title_id
          ${whereSql}
-         ORDER BY ${orderSql}
+         ORDER BY ${filter.orderBy}
          LIMIT ? OFFSET ?`,
       )
-      .all(...params, limit, offset) as Record<string, unknown>[];
+      .all(...filter.params, filter.limit, filter.offset) as Record<
+      string,
+      unknown
+    >[];
     return {
       total,
-      limit,
-      offset,
-      items: rows.map((row) => this.rowToRecommendation(row)),
+      limit: filter.limit,
+      offset: filter.offset,
+      items: rows.map((row) => rowToRecommendation(row)),
     };
   }
 
@@ -812,7 +592,7 @@ export class RecsStore {
          ORDER BY s.skipped_at DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC`,
       )
       .all() as Record<string, unknown>[];
-    return rows.map((row) => this.rowToRecommendation(row));
+    return rows.map((row) => rowToRecommendation(row));
   }
 
   getRecommendation(titleId: string): RecommendationRecord | undefined {
@@ -824,7 +604,7 @@ export class RecsStore {
          WHERE r.title_id = ?`,
       )
       .get(titleId) as Record<string, unknown> | undefined;
-    return row ? this.rowToRecommendation(row) : undefined;
+    return row ? rowToRecommendation(row) : undefined;
   }
 
   getTitleDetail(titleId: string):
@@ -844,7 +624,7 @@ export class RecsStore {
       .prepare("SELECT * FROM titles WHERE id = ?")
       .get(titleId) as Record<string, unknown> | undefined;
     if (!row) return undefined;
-    const title = this.rowToTitleMeta(row);
+    const title = rowToTitleMeta(row);
     const ratingRows = this.db
       .prepare(
         "SELECT site, raw_value, normalized, observed_at FROM ratings WHERE title_id = ? ORDER BY site COLLATE NOCASE ASC",
@@ -914,59 +694,26 @@ export class RecsStore {
     return buildHistoryProfile(inputs);
   }
 
-  getMetaData(): Record<string, unknown> {
+  getMetaData(): RecsMeta {
     const rows = this.db
       .prepare(
-        `SELECT r.rank_score, r.score, r.quality, r.source_count, r.site_mask,
-                r.signals, t.kind, t.year, t.genres
+        `SELECT r.site_mask, r.signals, t.kind, t.year, t.genres
          FROM recommendations r JOIN titles t ON t.id = r.title_id
          WHERE NOT EXISTS (
            SELECT 1 FROM skipped_titles s WHERE s.title_id = r.title_id
          )`,
       )
       .all() as Record<string, unknown>[];
-    const kinds = { film: 0, tv: 0 };
-    const sources: Record<string, number> = {};
-    for (const site of REC_SITES) sources[site] = 0;
-    const genreCounts = new Map<string, number>();
-    const decadeCounts = new Map<number, number>();
-    const countryCounts = new Map<string, number>();
-    let minYear: number | undefined;
-    let maxYear: number | undefined;
-    for (const row of rows) {
-      const kind = row.kind === "tv" ? "tv" : "film";
-      kinds[kind] += 1;
-      const mask = Number(row.site_mask) || 0;
-      for (const site of REC_SITES) {
-        if ((mask & REC_SITE_BITS[site]) !== 0) sources[site]! += 1;
-      }
-      for (const genre of parseJson<string[]>(row.genres, [])) {
-        if (typeof genre !== "string" || genre.trim() === "") continue;
-        genreCounts.set(genre, (genreCounts.get(genre) ?? 0) + 1);
-      }
-      const year = optionalNumber(row.year);
-      if (year !== undefined) {
-        minYear = minYear === undefined ? year : Math.min(minYear, year);
-        maxYear = maxYear === undefined ? year : Math.max(maxYear, year);
-        const decade = Math.floor(year / 10) * 10;
-        decadeCounts.set(decade, (decadeCounts.get(decade) ?? 0) + 1);
-      }
+    const recommendations: MetaRecommendationRow[] = rows.map((row) => {
       const signals = parseJson<RecSignals>(row.signals, {});
-      for (const country of new Set(signals.kp?.countries ?? [])) {
-        if (typeof country !== "string" || country.trim() === "") continue;
-        const name = country.trim();
-        countryCounts.set(name, (countryCounts.get(name) ?? 0) + 1);
-      }
-    }
-    const genres = [...genreCounts.entries()]
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-    const decades = [...decadeCounts.entries()]
-      .map(([decade, count]) => ({ decade, count }))
-      .sort((a, b) => b.decade - a.decade);
-    const countries = [...countryCounts.entries()]
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return {
+        kind: row.kind,
+        year: row.year,
+        genres: row.genres,
+        countries: signals.kp?.countries ?? [],
+        siteMask: row.site_mask,
+      };
+    });
     const ratingsRow = this.db
       .prepare(
         "SELECT COUNT(*) AS n, COUNT(DISTINCT title_id) AS titles FROM ratings",
@@ -975,95 +722,16 @@ export class RecsStore {
     const updatedRow = this.db
       .prepare("SELECT MAX(updated_at) AS updated FROM recommendations")
       .get() as { updated?: unknown } | undefined;
-    const sourceStatuses = this.listSourceStatuses();
-    return {
-      totalRecommendations: rows.length,
+    return buildMetaData({
+      recommendations,
       skippedCount: this.getSkippedCount(),
-      kinds,
-      minYear,
-      maxYear,
-      genres,
-      decades,
-      countries,
-      sources: REC_SITES.map((site) => ({
-        site,
-        label: REC_SITE_LABELS[site],
-        count: sources[site] ?? 0,
-      })),
       totalTitles: Number(ratingsRow?.titles) || 0,
       totalRatings: Number(ratingsRow?.n) || 0,
       lastRefreshAt: this.getMetaValue("last_refresh_at") ?? null,
       recommendationsUpdatedAt:
         updatedRow?.updated != null ? String(updatedRow.updated) : null,
-      sourceStatuses,
-    };
-  }
-
-  private rowToTitleMeta(row: Record<string, unknown>): RecTitleMeta {
-    const meta: RecTitleMeta = {
-      id: String(row.id),
-      title: String(row.title),
-      kind: row.kind === "tv" ? "tv" : "film",
-      genres: parseJson<string[]>(row.genres, []),
-      plot: row.plot != null ? String(row.plot) : "",
-    };
-    if (row.original_title != null)
-      meta.originalTitle = String(row.original_title);
-    const year = optionalNumber(row.year);
-    if (year !== undefined) meta.year = year;
-    if (row.imdb_id != null) meta.imdbId = String(row.imdb_id);
-    if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
-    const runtime = optionalNumber(row.runtime);
-    if (runtime !== undefined) meta.runtime = runtime;
-    meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
-    return meta;
-  }
-
-  private rowToRecommendation(
-    row: Record<string, unknown>,
-  ): RecommendationRecord {
-    const meta: RecTitleMeta = {
-      id: String(row.title_id),
-      title: String(row.title),
-      kind: row.kind === "tv" ? "tv" : "film",
-      genres: parseJson<string[]>(row.genres, []),
-      plot: row.plot != null ? String(row.plot) : "",
-    };
-    if (row.original_title != null)
-      meta.originalTitle = String(row.original_title);
-    const year = optionalNumber(row.year);
-    if (year !== undefined) meta.year = year;
-    if (row.imdb_id != null) meta.imdbId = String(row.imdb_id);
-    if (row.poster_url != null) meta.posterUrl = String(row.poster_url);
-    const runtime = optionalNumber(row.runtime);
-    if (runtime !== undefined) meta.runtime = runtime;
-    meta.justwatchUrl = justwatchSearchUrl(meta.title, meta.year);
-    const signals = parseJson<RecSignals>(row.signals, {});
-    const countries = (signals.kp?.countries ?? []).filter(
-      (country): country is string =>
-        typeof country === "string" && country.trim() !== "",
-    );
-    if (countries.length > 0) meta.countries = [...new Set(countries)];
-    const baseSourceCount = [
-      signals.ml,
-      signals.cr,
-      signals.kp,
-      signals.imdb,
-      signals.ms,
-    ].filter((signal) => signal != null).length;
-    const record: RecommendationRecord = {
-      title: meta,
-      signals,
-      rankScore: Number(row.rank_score),
-      score: Number(row.score),
-      baseScore: Number(row.base_score),
-      sourceCount: Number(row.source_count),
-      baseSourceCount,
-      updatedAt: String(row.updated_at),
-    };
-    const quality = optionalNumber(row.quality);
-    if (quality !== undefined) record.quality = quality;
-    return record;
+      sourceStatuses: this.listSourceStatuses(),
+    });
   }
 }
 
