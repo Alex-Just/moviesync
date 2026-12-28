@@ -41,6 +41,7 @@ export interface RecsFetchers {
     query: string,
     year: number | undefined,
     kind?: RecKind,
+    aliases?: string[],
   ): Promise<CrLookupResult>;
   movielensLookup(
     query: string,
@@ -494,6 +495,7 @@ export function createRecsFetchers(
     query: string,
     year: number | undefined,
     kind?: RecKind,
+    aliases: string[] = [],
   ): Promise<CrLookupResult> {
     const page = await session.ensureTab("criticker", CRITICKER_TAB_URL);
     const type = kind === "tv" ? "tv" : "films";
@@ -531,7 +533,7 @@ export function createRecsFetchers(
       }
       await sleep(1500);
     }
-    const match = findCritickerPsi(rows, query, year);
+    const match = findCritickerPsi(rows, query, year, aliases);
     if (!match || match.psi === undefined) return { found: false };
     const result: CrLookupResult = {
       found: true,
