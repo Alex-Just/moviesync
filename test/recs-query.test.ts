@@ -172,6 +172,29 @@ test("record mappers derive title metadata and recommendation details", () => {
     sparse.title.justwatchUrl,
     "https://www.justwatch.com/us/search?q=No%20Year%20Show",
   );
+
+  const baseRow = {
+    title_id: "tt0000002",
+    title: "Malformed Signals",
+    kind: "film",
+    genres: "[]",
+    plot: "",
+    rank_score: 1,
+    score: 1,
+    base_score: 1,
+    source_count: 0,
+    updated_at: "2026-12-27T12:00:00.000Z",
+  };
+  const nullSignals = rowToRecommendation({
+    ...baseRow,
+    signals: "null",
+  });
+  assert.deepEqual(nullSignals.signals, {});
+  const nonArrayCountries = rowToRecommendation({
+    ...baseRow,
+    signals: JSON.stringify({ kp: { countries: "not-an-array" } }),
+  });
+  assert.equal(nonArrayCountries.title.countries, undefined);
 });
 
 test("buildMetaData aggregates compact rows and passes through static fields", () => {

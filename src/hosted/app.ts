@@ -98,6 +98,22 @@ function assertValidCriteria(criteria: string): void {
   );
 }
 
+async function loadTitleDetailWithRetry(
+  db: HostedEnv["DB"],
+  userId: string,
+  id: string,
+) {
+  try {
+    return await getActiveTitleDetail(db, userId, id);
+  } catch (error) {
+    console.error(
+      `[hosted] title detail retry: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return getActiveTitleDetail(db, userId, id);
+  }
+}
+
 export function createHostedApp(options: HostedAppOptions) {
   const app = new Hono<HostedBindings>();
   const authFor = options.authFor;
@@ -376,7 +392,11 @@ export function createHostedApp(options: HostedAppOptions) {
   app.get("/api/titles/:id", async (c) => {
     const id = decodeTitleId(new URL(c.req.url).pathname, "");
     if (id === null) return c.json({ error: "Title not found" }, 404);
-    const detail = await getActiveTitleDetail(c.env.DB, c.get("userId"), id);
+    const detail = await loadTitleDetailWithRetry(
+      c.env.DB,
+      c.get("userId"),
+      id,
+    );
     if (!detail) return c.json({ error: "Title not found" }, 404);
     return c.json(detail);
   });
