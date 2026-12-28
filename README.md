@@ -15,7 +15,7 @@ Films sync across Letterboxd, Kinopoisk, Criticker, IMDb, MovieLens and MyShows.
 
 It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Titles without a rating (watched-only, watchlist) are ignored completely.
 
-It also includes a local recommendations web app (`moviesync recs refresh` + `moviesync recs serve`) that ranks unwatched film and TV picks from the same six profiles. Picks can be synced to a free hosted multi-user app at **<https://recs.alexjust.xyz>** (`moviesync recs push`) with per-account login, saved filters, skips, and profile.
+It also includes a local recommendations web app (`moviesync recs refresh` + `moviesync recs serve`) that ranks unwatched film and TV picks from the same six profiles. Picks can be synced to a free hosted multi-user app at **<https://movies.alexjust.xyz>** (`moviesync recs push`) with per-account login, saved filters, skips, and profile.
 
 ## Requirements
 
@@ -71,7 +71,7 @@ The first `check` maps the Letterboxd library to IMDb IDs by visiting each film 
 | `moviesync sync [--yes] [--limit N] [--verbose]` | Shows the plan, asks `Apply N addition(s)? [y/N]`, then writes, verifies and reports. `--yes` skips the prompt. |
 | `moviesync recs refresh [--existing] [--verbose]` | Reads all six sites and rebuilds local recommendations in `~/.moviesync/recs.sqlite3`. Read-only against the sites. `--verbose` prints the JSON refresh report. |
 | `moviesync recs serve [--port N]` | Serves the local recommendations web app and JSON API on `127.0.0.1` (default port `4310`). Needs no Chrome session, `--existing`, or `config.json`. |
-| `moviesync recs push [--server URL] [--token TOKEN]` | Uploads a sanitized local recommendations snapshot to a hosted account (default `https://recs.alexjust.xyz`). Token can come from `--token` or `MOVIESYNC_RECS_TOKEN`; server can come from `--server` or `MOVIESYNC_RECS_SERVER`. Needs no Chrome session, `--existing`, or `config.json`. |
+| `moviesync recs push [--server URL] [--token TOKEN]` | Uploads a sanitized local recommendations snapshot to a hosted account (default `https://movies.alexjust.xyz`). Token can come from `--token` or `MOVIESYNC_RECS_TOKEN`; server can come from `--server` or `MOVIESYNC_RECS_SERVER`. Needs no Chrome session, `--existing`, or `config.json`. |
 
 Options: `--config <path>` (default `./config.json`), `--home <path>` (data directory, default `~/.moviesync`), `--existing` (use your already-open Chrome through the browse extension instead of the app's own Chrome profile), `--port <n>` (port for `recs serve`, default `4310`), `--server <url>` / `--token <token>` (for `recs push`).
 
@@ -171,13 +171,13 @@ The server rejects requests whose `Host` header is not `127.0.0.1`, `localhost`,
 
 Every ratings read, feed fetch, and lookup phase is recorded in `source_status` with `ok`, `last_attempt_at`, `last_success_at`, `item_count`, and `error`. A failed task leaves its previous ratings/source items/lookup cache in place while successful tasks are saved; recommendations are then recomputed from the best available data. The app's Profile tab lists all task statuses. `moviesync recs refresh` exits `1` if any task failed (with a summary of failures) and `0` only when every task succeeded.
 
-## Hosted web app (`recs.alexjust.xyz`)
+## Hosted web app (`movies.alexjust.xyz`)
 
-`https://recs.alexjust.xyz` serves the same Recs UI as a free multi-user web app running on Cloudflare Pages Functions + D1 with Clerk Hobby authentication. It is additive to the local app and remains local-first: scraping, scoring, Chrome sessions, and the complete rating library stay on each user's computer; the hosted app receives only a sanitized snapshot pushed by `moviesync recs push`.
+`https://movies.alexjust.xyz` serves the same Recs UI as a free multi-user web app running on Cloudflare Pages Functions + D1 with Clerk Hobby authentication. It is additive to the local app and remains local-first: scraping, scoring, Chrome sessions, and the complete rating library stay on each user's computer; the hosted app receives only a sanitized snapshot pushed by `moviesync recs push`.
 
 ### Using it
 
-1. Sign in or create an account at `https://recs.alexjust.xyz` (Clerk Account Portal; account profile, password, and account deletion live there too).
+1. Sign in or create an account at `https://movies.alexjust.xyz` (Clerk Account Portal; account profile, password, and account deletion live there too).
 2. Run `moviesync recs refresh` locally as usual.
 3. Open **Profile → Sync from your computer**, read the disclosure, tick consent, and create a CLI token. Copy the one-time token/command displayed there.
 4. Run `MOVIESYNC_RECS_TOKEN=<token> moviesync recs push` (or pass `--token`), then reload the hosted app. Repeat refresh + push whenever you want fresh picks.
@@ -210,7 +210,7 @@ The hosted Function (`functions/api/[[path]].ts` → `src/hosted/app.ts`) mirror
 
 Same-origin cookie-route mutations require `Content-Type: application/json`, matching `Origin`, and `Sec-Fetch-Site` `same-origin`/`none` (`415`/`403` otherwise). Sync token routes require JSON but no Origin. Invalid/missing auth returns `401` (`WWW-Authenticate: Bearer` for sync routes). Standard errors are `{ "error": "..." }`.
 
-### Deploying for free (`recs.alexjust.xyz`)
+### Deploying for free (`movies.alexjust.xyz`)
 
 The hosting path is Cloudflare Pages Functions + D1 + Clerk Hobby at $0. Namecheap keeps the domain and MX records; only CNAME records are added — no nameserver move. `wrangler.toml` is already configured for the production `moviesync-recs` D1 database (`database_id` is an identifier, not a secret); forks should create their own database and replace it. Never commit `.dev.vars`, real keys, or tokens.
 
@@ -230,7 +230,7 @@ The hosting path is Cloudflare Pages Functions + D1 + Clerk Hobby at $0. Nameche
    npm run hosted:deploy
    ```
 
-2. **Clerk production instance.** Create a Clerk application/production instance with primary domain `recs.alexjust.xyz` (Account Portal: `https://accounts.recs.alexjust.xyz`, Frontend API: `https://clerk.recs.alexjust.xyz`). These values are already in `wrangler.toml`; adjust them there if you choose a different domain. Set production secrets on the Pages project:
+2. **Clerk production instance.** Create a Clerk application/production instance with primary domain `movies.alexjust.xyz` (Account Portal: `https://accounts.movies.alexjust.xyz`, Frontend API: `https://clerk.movies.alexjust.xyz`). These values are already in `wrangler.toml`; adjust them there if you choose a different domain. Set production secrets on the Pages project:
 
    ```bash
    npx wrangler pages secret put CLERK_PUBLISHABLE_KEY --project-name moviesync-recs
@@ -248,19 +248,19 @@ The hosting path is Cloudflare Pages Functions + D1 + Clerk Hobby at $0. Nameche
    npx wrangler pages secret put CLERK_WEBHOOK_SIGNING_SECRET --project-name moviesync-recs
    ```
 
-   (`CLERK_JWT_KEY` is the PEM public key for networkless session verification; paste the full PEM.) In Clerk **Domains**, add the CNAME records shown for your instance at Namecheap **Advanced DNS**. For primary domain `recs.alexjust.xyz` they are typically:
+   (`CLERK_JWT_KEY` is the PEM public key for networkless session verification; paste the full PEM.) In Clerk **Domains**, add the CNAME records shown for your instance at Namecheap **Advanced DNS**. For primary domain `movies.alexjust.xyz` they are typically:
 
-   - `clerk.recs` → `frontend-api.clerk.services`
-   - `accounts.recs` → `accounts.clerk.services`
-   - `clkmail.recs`, `clk._domainkey.recs`, `clk2._domainkey.recs` → the instance-specific targets Clerk displays (they include your Clerk mail token).
+   - `clerk.movies` → `frontend-api.clerk.services`
+   - `accounts.movies` → `accounts.clerk.services`
+   - `clkmail.movies`, `clk._domainkey.movies`, `clk2._domainkey.movies` → the instance-specific targets Clerk displays (they include your Clerk mail token).
 
    Do not edit existing apex/MX records.
 
-3. **Pages custom domain + Namecheap CNAME for the app.** In Cloudflare Pages → `moviesync-recs` → **Custom domains**, add `recs.alexjust.xyz` first (so the hostname is assigned to the project). Then at Namecheap **Advanced DNS**, add `CNAME` host `recs` → `moviesync-recs.pages.dev` (adjust if Cloudflare shows a different pages.dev target). Keep Namecheap nameservers and email records.
+3. **Pages custom domain + Namecheap CNAME for the app.** In Cloudflare Pages → `moviesync-recs` → **Custom domains**, add `movies.alexjust.xyz` first (so the hostname is assigned to the project). Then at Namecheap **Advanced DNS**, add `CNAME` host `movies` → `moviesync-recs.pages.dev` (adjust if Cloudflare shows a different pages.dev target). Keep Namecheap nameservers and email records.
 
-4. **Clerk webhook cleanup.** In Clerk → Webhooks, add endpoint `https://recs.alexjust.xyz/api/webhooks/clerk`, subscribe to `user.deleted`, copy the signing secret into `CLERK_WEBHOOK_SIGNING_SECRET` (`npx wrangler pages secret put CLERK_WEBHOOK_SIGNING_SECRET --project-name moviesync-recs`), and redeploy with `npm run hosted:deploy`.
+4. **Clerk webhook cleanup.** In Clerk → Webhooks, add endpoint `https://movies.alexjust.xyz/api/webhooks/clerk`, subscribe to `user.deleted`, copy the signing secret into `CLERK_WEBHOOK_SIGNING_SECRET` (`npx wrangler pages secret put CLERK_WEBHOOK_SIGNING_SECRET --project-name moviesync-recs`), and redeploy with `npm run hosted:deploy`.
 
-5. **Smoke test.** `curl -s https://recs.alexjust.xyz/api/config` returns hosted config; `curl -sI https://recs.alexjust.xyz/` shows the hosted CSP. Sign in at `https://recs.alexjust.xyz`, open Profile, accept consent, create a token, run `MOVIESYNC_RECS_TOKEN=<token> moviesync recs push`, verify picks/filters/skips/profile, revoke a token, and exercise Delete synced data (and Clerk account deletion cleanup).
+5. **Smoke test.** `curl -s https://movies.alexjust.xyz/api/config` returns hosted config; `curl -sI https://movies.alexjust.xyz/` shows the hosted CSP. Sign in at `https://movies.alexjust.xyz`, open Profile, accept consent, create a token, run `MOVIESYNC_RECS_TOKEN=<token> moviesync recs push`, verify picks/filters/skips/profile, revoke a token, and exercise Delete synced data (and Clerk account deletion cleanup).
 
 6. **Other domains/dev.** Copy `.dev.vars.example` to `.dev.vars` for local `npm run hosted:dev`; update `CLERK_FRONTEND_API` in `wrangler.toml`, the CSP host in `src/recs/web/_headers`, and `HOSTED_CSP`/headers in `src/hosted/http.ts` if using a different Clerk Frontend API hostname. Re-run the `_headers` consistency test.
 

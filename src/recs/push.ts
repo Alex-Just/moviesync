@@ -12,7 +12,7 @@ import {
   parseSnapshotManifest,
 } from "./snapshot-validate.ts";
 
-export const DEFAULT_RECS_SERVER = "https://recs.alexjust.xyz";
+export const DEFAULT_RECS_SERVER = "https://movies.alexjust.xyz";
 
 export function normalizeRecsServerUrl(raw: string): string {
   const trimmed = raw.trim();

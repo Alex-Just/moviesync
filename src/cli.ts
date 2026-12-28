@@ -63,7 +63,7 @@ Recommendations:
   recs refresh writes ratings, feed snapshots and ranked picks to ~/.moviesync/recs.sqlite3.
   recs serve listens only on 127.0.0.1 (default http://127.0.0.1:4310/).
   recs push uploads a sanitized snapshot using MOVIESYNC_RECS_TOKEN (or --token) to
-    https://recs.alexjust.xyz (override with --server or MOVIESYNC_RECS_SERVER).
+    https://movies.alexjust.xyz (override with --server or MOVIESYNC_RECS_SERVER).
 
 Options:
   --yes               Apply sync without asking for confirmation
@@ -73,7 +73,7 @@ Options:
   --home <path>       Data directory (default: ~/.moviesync)
   --existing          Use your already-open Chrome via the browse extension (no separate login; check, sync and recs refresh)
   --port <n>          Port for recs serve (default: 4310)
-  --server <url>      Hosted recs server for recs push (default: https://recs.alexjust.xyz)
+  --server <url>      Hosted recs server for recs push (default: https://movies.alexjust.xyz)
   --token <token>     Sync token for recs push (or set MOVIESYNC_RECS_TOKEN)
   -h, --help          Show this help`;
 }

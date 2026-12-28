@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn Moviesync Recs into a free hosted multi-user web app at `https://recs.alexjust.xyz` where each user signs in, pushes a sanitized snapshot from their local CLI, and has picks, filters, skips, and profile persisted to their own account.
+**Goal:** Turn Moviesync Recs into a free hosted multi-user web app at `https://movies.alexjust.xyz` where each user signs in, pushes a sanitized snapshot from their local CLI, and has picks, filters, skips, and profile persisted to their own account.
 
 **Architecture:** Local CLI keeps scraping/scoring and pushes a versioned snapshot to Cloudflare Pages Functions (Workers runtime) backed by D1; ClerkJS manages browser sessions and `@clerk/backend` verifies bearer tokens. The existing static UI is shared by local and hosted modes, selected via `/api/config`; local mode and its strict self-only CSP stay unchanged.
 
@@ -177,7 +177,7 @@ git commit -m "feat: add recs snapshot export and validation"
 
 - Consumes: `RecsStore.exportRecsSnapshot`, `RecsSnapshot`, `SNAPSHOT_LIMITS` from Task 2.
 - Produces in `src/recs/push.ts`:
-  - `const DEFAULT_RECS_SERVER = "https://recs.alexjust.xyz"`
+  - `const DEFAULT_RECS_SERVER = "https://movies.alexjust.xyz"`
   - `normalizeRecsServerUrl(raw: string): string` — trims, parses URL, allows `https:` anywhere or `http:` only for `127.0.0.1`/`localhost`/`[::1]`; rejects credentials, search, hash, non-root path; returns origin without trailing slash.
   - `interface PushRecsOptions { server: string; token: string; snapshot: RecsSnapshot; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> }`
   - `interface PushRecsResult { uploadId: string; syncedAt: string; counts: SnapshotCounts }`
@@ -194,7 +194,7 @@ Add tests: parsing `["recs","push","--server","https://example.test","--token","
 
 Assertions:
 
-- `normalizeRecsServerUrl`: `https://recs.alexjust.xyz/` → `https://recs.alexjust.xyz`; `http://127.0.0.1:8788/` allowed; `http://example.com` rejected; credentials/query/hash/path rejected; garbage rejected.
+- `normalizeRecsServerUrl`: `https://movies.alexjust.xyz/` → `https://movies.alexjust.xyz`; `http://127.0.0.1:8788/` allowed; `http://example.com` rejected; credentials/query/hash/path rejected; garbage rejected.
 - Uploader with fake fetch: snapshot with 205 recs, 501 ratings, 1200 skips emits start, 3 recommendation batches (100/100/5), 2 rating batches (500/1), 3 skip batches (500/500/200), commit `{}`; all include `authorization: Bearer msr_test`; returned counts/id/syncedAt parsed; body bodies match manifest.
 - Retry: first batch returns 503 then 200 → succeeds with sleep `[250]`; 429 retried; 400 fails immediately without retry and message includes server error but never token; 401 message mentions creating a new token (and never includes token).
 - `runRecsPush` missing DB rejects with message containing `moviesync recs refresh`; existing temp DB with a pick exports and calls fake fetch, writes summary line and does not write token.
@@ -248,7 +248,7 @@ git commit -m "feat: add recs push command"
 - `src/hosted/d1.ts`: narrow `D1Value = string | number | null`; `D1PreparedStatement` with `bind(...values: D1Value[])`, `first<T>(column?: string): Promise<T | null>`, `all<T>(): Promise<{ results: T[] }>`, `run(): Promise<{ success: boolean; meta: { changes?: number } }>`; `D1Database` with `prepare(sql)` and `batch<T>(statements: D1PreparedStatement[]): Promise<Array<{ results?: T[]; success: boolean; meta?: { changes?: number } }>>`.
 - `src/hosted/errors.ts`: `class HttpError extends Error { constructor(readonly status: number, message: string) }`.
 - `src/hosted/http.ts`: `HOSTED_SECURITY_HEADERS: Record<string, string>` (hosted CSP plus `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, `x-frame-options: DENY`, `cross-origin-resource-policy: same-origin`), `NO_STORE_HEADERS`, `readBoundedJson(request: Request, maxBytes: number): Promise<unknown>`, `readBoundedText(request: Request, maxBytes: number): Promise<string>`, `assertSameOriginJson(request: Request, expectedOrigin: string): Promise<void>`.
-  - Hosted CSP exact: `default-src 'self'; script-src 'self' https://clerk.recs.alexjust.xyz https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: https://img.clerk.com; connect-src 'self' https://clerk.recs.alexjust.xyz https://*.protect.clerk.com:*; frame-src 'self' https://challenges.cloudflare.com https://*.protect.clerk.com; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'`.
+  - Hosted CSP exact: `default-src 'self'; script-src 'self' https://clerk.movies.alexjust.xyz https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: https://img.clerk.com; connect-src 'self' https://clerk.movies.alexjust.xyz https://*.protect.clerk.com:*; frame-src 'self' https://challenges.cloudflare.com https://*.protect.clerk.com; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'`.
   - `readBoundedJson` checks `content-length` then streams chunks with byte cap, rejects oversize with `HttpError(413, "Request body too large")`, invalid JSON with `HttpError(400, "Invalid JSON body")`.
   - `assertSameOriginJson` requires `content-type` starting `application/json` (else 415), `sec-fetch-site` absent/empty/`same-origin`/`none` (else 403), and `origin` present and equal to `new URL(expectedOrigin).origin` (else 403).
 - `src/hosted/env.ts`: `interface HostedEnv { DB: D1Database; APP_ORIGIN: string; CLERK_ACCOUNTS_URL: string; CLERK_FRONTEND_API: string; CLERK_PUBLISHABLE_KEY: string; CLERK_SECRET_KEY: string; CLERK_JWT_KEY?: string; CLERK_WEBHOOK_SIGNING_SECRET?: string }`.
@@ -256,7 +256,7 @@ git commit -m "feat: add recs push command"
 - `src/hosted/clerk.ts`: `createClerkAuth(env: HostedEnv): AuthService` using `@clerk/backend`'s `createClerkClient({ secretKey, publishableKey, jwtKey })`; `authenticate` uses `authenticateRequest(request, { authorizedParties: [env.APP_ORIGIN], acceptsToken: "session_token" })` and returns `{userId}` only when authenticated; `getUser` maps Clerk user email/name and falls back to `{id: userId}` if the Backend API fails; `verifyWebhook` uses Clerk's webhook verification with `CLERK_WEBHOOK_SIGNING_SECRET` (adapt exact SDK call to the installed @clerk/backend v3 API), maps `user.deleted` `data.id` to `userId`, and returns `null` on invalid/missing signature.
 - `src/hosted/app.ts`: `createHostedApp(options: { authFor: (env: HostedEnv) => AuthService; now?: () => Date }): Hono<{ Bindings: HostedEnv; Variables: { userId: string; auth: AuthService } }>`; global security/no-store headers on all responses; JSON error handler maps `HttpError`, `BadRequestError`, `SnapshotValidationError` to `{error}` and status, else logs message and returns 500 `{error:"Internal server error"}`; routes `GET /api/config` → `{hosted:true, accountsUrl: env.CLERK_ACCOUNTS_URL, clerkFrontendApi: env.CLERK_FRONTEND_API, clerkPublishableKey: env.CLERK_PUBLISHABLE_KEY}` and `GET /api/health` → `{ok:true}`; unknown `/api/*` → 404 JSON. Hono does not emit 405 by itself: after registering each path's method handlers, register an `app.all(path)` fallback returning 405 JSON `{error:"Method not allowed"}` with the `allow` header; all later hosted routes follow this same pattern.
 - `functions/api/[[path]].ts`: Pages Function `onRequest` delegates `context.request` + `context.env` to a module-level `createHostedApp({ authFor: createClerkAuth })`.
-- `wrangler.toml`: `name = "moviesync-recs"`, `compatibility_date = "2026-12-28"`, `pages_build_output_dir = "src/recs/web"`, `[vars]` for `APP_ORIGIN = "https://recs.alexjust.xyz"`, `CLERK_ACCOUNTS_URL = "https://accounts.recs.alexjust.xyz"`, `CLERK_FRONTEND_API = "https://clerk.recs.alexjust.xyz"`, and `[[d1_databases]]` binding `DB`, database_name `moviesync-recs`, `database_id = "REPLACE_WITH_D1_DATABASE_ID"`, `migrations_dir = "src/hosted/migrations"`.
+- `wrangler.toml`: `name = "moviesync-recs"`, `compatibility_date = "2026-12-28"`, `pages_build_output_dir = "src/recs/web"`, `[vars]` for `APP_ORIGIN = "https://movies.alexjust.xyz"`, `CLERK_ACCOUNTS_URL = "https://accounts.movies.alexjust.xyz"`, `CLERK_FRONTEND_API = "https://clerk.movies.alexjust.xyz"`, and `[[d1_databases]]` binding `DB`, database_name `moviesync-recs`, `database_id = "REPLACE_WITH_D1_DATABASE_ID"`, `migrations_dir = "src/hosted/migrations"`.
 - `test/helpers/d1-sqlite.ts`: `createTestDb()` returns `{ db, sql, close }` where `db` implements `D1Database` over `node:sqlite` `:memory:` with `PRAGMA foreign_keys=ON`, applies `src/hosted/migrations/0001_init.sql`, `batch` runs inside a transaction, `first`/`all`/`run` match D1 shapes, and `sql(query, params?)` is a test-only raw query helper.
 - Migration tables (exact names/columns from spec): `accounts`, `uploads`, `user_titles`, `user_ratings`, `user_recommendations`, `upload_skips`, `user_skips`, `sync_tokens`; child snapshot tables (`user_titles`, `user_ratings`, `user_recommendations`, `upload_skips`) have composite FK `(user_id, upload_id)` → `uploads` `ON DELETE CASCADE`; indexes `idx_user_recs_rank ON user_recommendations(user_id, upload_id, rank_score DESC)`, `idx_sync_tokens_user ON sync_tokens(user_id)`; `sync_tokens.token_hash UNIQUE`; `accounts` includes `sync_consent_at`, `consent_version`.
 
@@ -264,7 +264,7 @@ git commit -m "feat: add recs push command"
 
 Add dependencies with `npm install hono@^5.0.6 @clerk/backend@^3.41.0` and `npm install -D wrangler@^4.177.0` (pin resolved versions in lockfile). Write tests:
 
-- `HOSTED_SECURITY_HEADERS` includes hosted CSP with `https://clerk.recs.alexjust.xyz`, `style-src 'self' 'unsafe-inline'`, `object-src 'none'`; `src/recs/web/_headers` normalized header map equals `HOSTED_SECURITY_HEADERS`; local strict CSP text is not used by hosted headers.
+- `HOSTED_SECURITY_HEADERS` includes hosted CSP with `https://clerk.movies.alexjust.xyz`, `style-src 'self' 'unsafe-inline'`, `object-src 'none'`; `src/recs/web/_headers` normalized header map equals `HOSTED_SECURITY_HEADERS`; local strict CSP text is not used by hosted headers.
 - `createTestDb()` creates all 8 tables/indexes; deleting an `uploads` row cascades its `user_titles`, `user_ratings`, `user_recommendations`, `upload_skips`; `batch` rolls back both statements if the second throws.
 - `createHostedApp({ authFor })` with fake auth/env over `createTestDb().db`: `GET /api/config` returns exact public config JSON with hosted security/no-store headers; `GET /api/health` `{ok:true}`; unknown `/api/nope` returns 404 JSON; `POST /api/config` returns 405 JSON with `allow` header (or documented Hono behavior matching 405 JSON).
 - `readBoundedJson` rejects body over cap with 413 and malformed JSON with 400; `assertSameOriginJson` rejects missing JSON content-type (415), missing/wrong origin (403), `sec-fetch-site: cross-site` (403), accepts matching origin + `same-origin` + JSON.
@@ -654,19 +654,19 @@ git commit -m "feat: add hosted sync panel with consent and token management"
 
 **Documentation content:**
 
-- README commands table: `moviesync recs push [--server <url>] [--token <token>]`; env `MOVIESYNC_RECS_SERVER`/`MOVIESYNC_RECS_TOKEN`; stable default server `https://recs.alexjust.xyz`; local `recs serve` behavior unchanged.
+- README commands table: `moviesync recs push [--server <url>] [--token <token>]`; env `MOVIESYNC_RECS_SERVER`/`MOVIESYNC_RECS_TOKEN`; stable default server `https://movies.alexjust.xyz`; local `recs serve` behavior unchanged.
 - Hosted web app section: URL, sign in/up/account via Clerk Account Portal, per-account picks/filters/skips/profile, criteria persisted server-side, hosted skips account-owned (first sync imports local skips; local skips after that stay local), limits (2,000 picks/5,000 skips), privacy/consent, delete synced data, no site credentials stored, local DB remains full export.
 - Hosted API table additions (config/me/criteria/tokens/data/webhook/recommendations/titles/skipped/profile/meta/skip/sync start/batches/commit) and note local API unchanged.
-- Deployment section for `recs.alexjust.xyz` (exact Namecheap + Cloudflare + Clerk steps):
+- Deployment section for `movies.alexjust.xyz` (exact Namecheap + Cloudflare + Clerk steps):
   1. `npm install`; `npx wrangler login` (or `CLOUDFLARE_API_TOKEN`).
   2. `npx wrangler d1 create moviesync-recs`; put returned ID into `wrangler.toml`.
   3. `npx wrangler d1 migrations apply moviesync-recs --remote`.
   4. `npx wrangler pages project create moviesync-recs --production-branch main` (once).
   5. Set secrets/vars: `CLERK_PUBLISHABLE_KEY` (Pages secret/var), `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEBHOOK_SIGNING_SECRET` via `wrangler pages secret put` (and `APP_ORIGIN`/`CLERK_ACCOUNTS_URL`/`CLERK_FRONTEND_API` from `wrangler.toml`).
   6. `npm run hosted:deploy`.
-  7. Pages dashboard → Custom domains → add `recs.alexjust.xyz`; add Namecheap CNAME `recs` → `moviesync-recs.pages.dev` (after adding custom domain). Do not change nameservers/MX.
-  8. Clerk production instance primary domain `recs.alexjust.xyz`; add the five Namecheap CNAMEs from Clerk Domains page (`clerk.recs` → `frontend-api.clerk.services`, `accounts.recs` → `accounts.clerk.services`, `clkmail.recs` + `clk._domainkey.recs` + `clk2._domainkey.recs` targets exactly as shown by Clerk, instance-specific).
-  9. Clerk webhook `https://recs.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; copy signing secret to `CLERK_WEBHOOK_SIGNING_SECRET`; redeploy.
+  7. Pages dashboard → Custom domains → add `movies.alexjust.xyz`; add Namecheap CNAME `recs` → `moviesync-recs.pages.dev` (after adding custom domain). Do not change nameservers/MX.
+  8. Clerk production instance primary domain `movies.alexjust.xyz`; add the five Namecheap CNAMEs from Clerk Domains page (`clerk.movies` → `frontend-api.clerk.services`, `accounts.movies` → `accounts.clerk.services`, `clkmail.movies` + `clk._domainkey.movies` + `clk2._domainkey.movies` targets exactly as shown by Clerk, instance-specific).
+  9. Clerk webhook `https://movies.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; copy signing secret to `CLERK_WEBHOOK_SIGNING_SECRET`; redeploy.
   10. Update `src/recs/web/_headers` / env if using a different domain or dev FAPI; smoke test sign-in, consent+token, `moviesync recs push`, filters, skip/unskip, webhook/delete.
 - Note `wrangler.toml` placeholder `database_id`, `.dev.vars.example`, and no secrets committed.
 

@@ -163,12 +163,12 @@ function makeFetch(
 
 test("normalizeRecsServerUrl accepts HTTPS and loopback HTTP only", () => {
   assert.equal(
-    normalizeRecsServerUrl("https://recs.alexjust.xyz/"),
-    "https://recs.alexjust.xyz",
+    normalizeRecsServerUrl("https://movies.alexjust.xyz/"),
+    "https://movies.alexjust.xyz",
   );
   assert.equal(
-    normalizeRecsServerUrl("  https://recs.alexjust.xyz/  "),
-    "https://recs.alexjust.xyz",
+    normalizeRecsServerUrl("  https://movies.alexjust.xyz/  "),
+    "https://movies.alexjust.xyz",
   );
   assert.equal(
     normalizeRecsServerUrl("http://127.0.0.1:8788/"),
