@@ -122,6 +122,7 @@ test("usage documents recs commands, port and data file", () => {
     "--server",
     "--token",
     "MOVIESYNC_RECS_TOKEN",
+    "https://movies.alexjust.xyz",
     "--port <n>",
     "4310",
     "recs.sqlite3",

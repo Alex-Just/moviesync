@@ -173,8 +173,8 @@ export async function createSyncToken(
       db
         .prepare(
           `UPDATE accounts
-           SET sync_consent_at = COALESCE(sync_consent_at, ?),
-               consent_version = COALESCE(consent_version, ?),
+           SET sync_consent_at = ?,
+               consent_version = ?,
                updated_at = ?
            WHERE user_id = ?
              AND EXISTS (SELECT 1 FROM sync_tokens WHERE id = ? AND user_id = ?)`,

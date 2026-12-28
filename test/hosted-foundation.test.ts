@@ -67,6 +67,20 @@ test("hosted security headers match the Pages _headers file and differ from loca
     readFileSync(path.join(ROOT, "src/recs/web/_headers"), "utf8"),
   );
   assert.deepEqual(fileHeaders, HOSTED_SECURITY_HEADERS);
+
+  const wrangler = readFileSync(path.join(ROOT, "wrangler.toml"), "utf8");
+  const frontendApi = /CLERK_FRONTEND_API\s*=\s*"([^"]+)"/.exec(wrangler)?.[1];
+  const appOrigin = /APP_ORIGIN\s*=\s*"([^"]+)"/.exec(wrangler)?.[1];
+  assert.equal(frontendApi, "https://clerk.movies.alexjust.xyz");
+  assert.equal(appOrigin, ORIGIN);
+  assert.ok(
+    frontendApi !== undefined && csp.includes(frontendApi),
+    "hosted CSP must allow the configured Clerk Frontend API origin",
+  );
+  assert.match(
+    wrangler,
+    /CLERK_ACCOUNTS_URL = "https:\/\/accounts\.movies\.alexjust\.xyz"/,
+  );
 });
 
 test("test D1 schema creates all hosted tables and indexes", () => {
@@ -105,7 +119,7 @@ test("deleting an upload cascades child rows and batched writes roll back on fai
       .prepare(
         `INSERT INTO uploads(user_id, upload_id, schema_version, expected_recommendations,
           expected_ratings, expected_skips, generated_at, meta_json, profile_json, created_at)
-         VALUES(?, ?, 1, 1, 0, 1, ?, '{}', '{}', ?)`,
+         VALUES(?, ?, 1, 1, 1, 1, ?, '{}', '{}', ?)`,
       )
       .bind("u1", "up1", now, now)
       .run();
@@ -198,9 +212,14 @@ test("hosted app exposes public config/health with headers and JSON 404/405", as
     assert.deepEqual(await healthRes.json(), { ok: true });
 
     const missingRes = await fetchApp("/api/nope");
-    assert.equal(missingRes.status, 404);
-    assert.deepEqual(await missingRes.json(), { error: "Not found" });
+    assert.equal(missingRes.status, 401);
+    assert.deepEqual(await missingRes.json(), { error: "Unauthorized" });
     assert.equal(missingRes.headers.get("cache-control"), "no-store");
+
+    const nonApiMissingRes = await fetchApp("/nope");
+    assert.equal(nonApiMissingRes.status, 404);
+    assert.deepEqual(await nonApiMissingRes.json(), { error: "Not found" });
+    assert.equal(nonApiMissingRes.headers.get("cache-control"), "no-store");
 
     const methodRes = await fetchApp("/api/config", { method: "POST" });
     assert.equal(methodRes.status, 405);
@@ -210,6 +229,62 @@ test("hosted app exposes public config/health with headers and JSON 404/405", as
     const healthMethod = await fetchApp("/api/health", { method: "DELETE" });
     assert.equal(healthMethod.status, 405);
     assert.equal(healthMethod.headers.get("allow"), "GET");
+  } finally {
+    db.close();
+  }
+});
+
+test("all non-public API routes default to auth and errors keep security headers", async () => {
+  const db = createTestDb();
+  try {
+    const env = makeEnv(db.db);
+    const app = createHostedApp({ authFor: fakeAuth });
+    const fetchApp = (urlPath: string, init?: RequestInit) =>
+      app.fetch(new Request(`${ORIGIN}${urlPath}`, init), env);
+    const cases: Array<[string, string]> = [
+      ["GET", "/api/me"],
+      ["GET", "/api/me/tokens"],
+      ["POST", "/api/me/tokens"],
+      ["PUT", "/api/me/criteria"],
+      ["DELETE", "/api/me/data"],
+      ["GET", "/api/recommendations"],
+      ["GET", "/api/titles/tt1"],
+      ["GET", "/api/skipped"],
+      ["GET", "/api/profile"],
+      ["GET", "/api/meta"],
+      ["POST", "/api/titles/tt1/skip"],
+      ["DELETE", "/api/titles/tt1/skip"],
+      ["POST", "/api/sync/start"],
+      ["POST", "/api/sync/u1/batches"],
+      ["POST", "/api/sync/u1/commit"],
+      ["GET", "/api/not-a-route"],
+    ];
+    for (const [method, pathname] of cases) {
+      const res = await fetchApp(pathname, { method });
+      assert.equal(res.status, 401, `${method} ${pathname}`);
+      assert.equal(
+        res.headers.get("cache-control"),
+        "no-store",
+        `${method} ${pathname}`,
+      );
+      assert.equal(
+        res.headers.get("content-security-policy"),
+        HOSTED_SECURITY_HEADERS["content-security-policy"],
+        `${method} ${pathname}`,
+      );
+      if (pathname.startsWith("/api/sync/")) {
+        assert.equal(res.headers.get("www-authenticate"), "Bearer");
+      }
+    }
+    const config = await fetchApp("/api/config");
+    assert.equal(config.status, 200);
+    const health = await fetchApp("/api/health");
+    assert.equal(health.status, 200);
+    const webhook = await fetchApp("/api/webhooks/clerk", {
+      method: "POST",
+      body: "{}",
+    });
+    assert.equal(webhook.status, 400);
   } finally {
     db.close();
   }

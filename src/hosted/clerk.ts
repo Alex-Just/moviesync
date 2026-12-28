@@ -3,7 +3,17 @@ import { verifyWebhook } from "@clerk/backend/webhooks";
 import type { AuthService, AuthUser, WebhookEvent } from "./auth.ts";
 import type { HostedEnv } from "./env.ts";
 
+const clerkAuthCache = new WeakMap<HostedEnv, AuthService>();
+
 export function createClerkAuth(env: HostedEnv): AuthService {
+  const cached = clerkAuthCache.get(env);
+  if (cached) return cached;
+  const auth = buildClerkAuth(env);
+  clerkAuthCache.set(env, auth);
+  return auth;
+}
+
+function buildClerkAuth(env: HostedEnv): AuthService {
   const client = createClerkClient({
     secretKey: env.CLERK_SECRET_KEY,
     publishableKey: env.CLERK_PUBLISHABLE_KEY,

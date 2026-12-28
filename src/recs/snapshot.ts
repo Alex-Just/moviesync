@@ -12,6 +12,8 @@ export const SNAPSHOT_LIMITS = {
   maxStartBodyBytes: 131072,
   maxBatchBodyBytes: 262144,
   maxCommitBodyBytes: 8192,
+  maxSignalsBytes: 8192,
+  maxStagedBytes: 12 * 1024 * 1024,
   maxCriteriaLength: 4096,
   maxTokensPerUser: 20,
   maxTokenLabelLength: 60,

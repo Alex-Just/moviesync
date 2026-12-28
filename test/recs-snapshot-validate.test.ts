@@ -222,6 +222,44 @@ test("parseSnapshotBatch enforces batch limits and row shapes", () => {
     { ...validRec, score: Number.NaN },
     { ...validRec, score: null },
     { ...validRec, signals: { ml: "x".repeat(70000) } },
+    { ...validRec, signals: { unknown: {} } },
+    { ...validRec, signals: { kp: "not-an-object" } },
+    {
+      ...validRec,
+      signals: {
+        kp: {
+          rank: 1,
+          kpId: "1",
+          title: "Pick One",
+          countries: Array.from({ length: 51 }, () => "US"),
+        },
+      },
+    },
+    {
+      ...validRec,
+      signals: {
+        ml: {
+          title: "Pick One",
+          movieId: "1",
+          prediction: 4.5,
+          fallback: 4.5,
+          blend: 9,
+          genres: Array.from({ length: 51 }, () => "Drama"),
+          plot: "",
+        },
+      },
+    },
+    {
+      ...validRec,
+      signals: {
+        lb: {
+          slug: "pick-one",
+          title: "Pick One",
+          score: 1,
+          hits: Array.from({ length: 101 }, () => ({})),
+        },
+      },
+    },
     { ...validRec, title: null },
     { ...validRec, updatedAt: "u".repeat(41) },
   ];
