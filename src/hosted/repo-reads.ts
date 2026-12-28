@@ -9,6 +9,7 @@ import {
   RECOMMENDATION_SELECT_COLUMNS,
   type SqlValue,
 } from "../recs/query.ts";
+import { BadRequestError } from "../recs/query-params.ts";
 import { rowToRecommendation, rowToTitleMeta } from "../recs/records.ts";
 import { buildHistoryProfile } from "../recs/score.ts";
 import type { SnapshotMeta } from "../recs/snapshot.ts";
@@ -45,6 +46,19 @@ const REC_FROM_SQL = `FROM user_recommendations r
   JOIN user_titles t
     ON t.user_id = r.user_id AND t.upload_id = r.upload_id AND t.id = r.title_id`;
 
+// D1 allows at most 100 bound parameters per statement. A recommendation page
+// uses 3 scope parameters + LIMIT/OFFSET (2), leaving 95 for filter values.
+const D1_MAX_FILTER_PARAMS = 95;
+
+export function assertHostedRecommendationQueryLimits(
+  query: RecommendationsQuery,
+): void {
+  const filter = buildRecommendationFilter(query);
+  if (filter.params.length > D1_MAX_FILTER_PARAMS) {
+    throw new BadRequestError("Query has too many filter values");
+  }
+}
+
 async function getActiveSnapshot(
   db: D1Database,
   userId: string,
@@ -72,6 +86,9 @@ export async function queryActiveRecommendations(
   query: RecommendationsQuery,
 ): Promise<RecommendationPage> {
   const filter = buildRecommendationFilter(query);
+  if (filter.params.length > D1_MAX_FILTER_PARAMS) {
+    throw new BadRequestError("Query has too many filter values");
+  }
   const snapshot = await getActiveSnapshot(db, userId);
   if (!snapshot) {
     return { total: 0, limit: filter.limit, offset: filter.offset, items: [] };

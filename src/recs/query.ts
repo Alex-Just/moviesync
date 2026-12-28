@@ -33,10 +33,6 @@ const SORTS: Record<RecSort, string> = {
     "r.source_count DESC, r.rank_score DESC, t.title COLLATE NOCASE ASC, t.id ASC",
 };
 
-export function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
 export function normGenre(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -90,11 +86,13 @@ export function buildRecommendationFilter(
   const params: SqlValue[] = [];
 
   if (query.q && query.q.trim() !== "") {
-    const pattern = `%${escapeLike(query.q.trim())}%`;
+    const needle = query.q.trim();
+    // instr/lower avoids D1's 50-byte LIKE pattern cap while matching the
+    // previous ASCII case-insensitive literal substring behavior.
     where.push(
-      "(t.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(t.original_title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+      "(instr(lower(t.title), lower(?)) > 0 OR instr(lower(COALESCE(t.original_title, '')), lower(?)) > 0)",
     );
-    params.push(pattern, pattern);
+    params.push(needle, needle);
   }
   if (query.kind === "film" || query.kind === "tv") {
     where.push("t.kind = ?");
@@ -137,15 +135,15 @@ export function buildRecommendationFilter(
   if (includeGenres.length > 0) {
     if (query.genreMode === "all") {
       for (const token of includeGenres) {
-        where.push("r.genres_text LIKE ? ESCAPE '\\'");
-        params.push(`%|${escapeLike(token)}|%`);
+        where.push("instr(r.genres_text, ?) > 0");
+        params.push(`|${token}|`);
       }
     } else {
       where.push(
-        `(${includeGenres.map(() => "r.genres_text LIKE ? ESCAPE '\\'").join(" OR ")})`,
+        `(${includeGenres.map(() => "instr(r.genres_text, ?) > 0").join(" OR ")})`,
       );
       for (const token of includeGenres) {
-        params.push(`%|${escapeLike(token)}|%`);
+        params.push(`|${token}|`);
       }
     }
   }
@@ -157,8 +155,8 @@ export function buildRecommendationFilter(
     ),
   ];
   for (const token of excludeGenres) {
-    where.push("r.genres_text NOT LIKE ? ESCAPE '\\'");
-    params.push(`%|${escapeLike(token)}|%`);
+    where.push("instr(r.genres_text, ?) = 0");
+    params.push(`|${token}|`);
   }
   const uniqueCountries = (values: string[] | undefined): string[] => {
     const seen = new Set<string>();

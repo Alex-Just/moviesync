@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { D1Database } from "../src/hosted/d1.ts";
 import { parseRecommendationsQuery } from "../src/recs/query-params.ts";
 import { buildHistoryProfile } from "../src/recs/score.ts";
 import type { RecsSnapshot } from "../src/recs/snapshot.ts";
@@ -22,6 +23,62 @@ const NOW = "2026-12-28T00:00:00.000Z";
 
 function authHeaders(userToken = "alice"): Record<string, string> {
   return { authorization: `Bearer ${userToken}` };
+}
+
+function limitCheckingDb(base: D1Database): D1Database {
+  type Values = Array<string | number | null>;
+  const check = (sql: string, values: Values): void => {
+    if (values.length > 100) {
+      throw new Error("D1_ERROR: too many SQL variables");
+    }
+    if (/\bLIKE\b/i.test(sql)) {
+      for (const value of values) {
+        if (
+          typeof value === "string" &&
+          new TextEncoder().encode(value).byteLength > 50
+        ) {
+          throw new Error("D1_ERROR: LIKE pattern too long");
+        }
+      }
+    }
+  };
+  const makeStatement = (sql: string, values: Values = []) => ({
+    bind: (...next: Values) => makeStatement(sql, next),
+    first: async (column?: string) => {
+      check(sql, values);
+      return base
+        .prepare(sql)
+        .bind(...values)
+        .first(column);
+    },
+    all: async () => {
+      check(sql, values);
+      return base
+        .prepare(sql)
+        .bind(...values)
+        .all();
+    },
+    run: async () => {
+      check(sql, values);
+      return base
+        .prepare(sql)
+        .bind(...values)
+        .run();
+    },
+    __sql: sql,
+    __values: values,
+  });
+  const wrapped = {
+    prepare: (sql: string) => makeStatement(sql),
+    batch: async (statements: Array<ReturnType<typeof makeStatement>>) =>
+      base.batch(
+        statements.map((statement) => {
+          check(statement.__sql, statement.__values);
+          return base.prepare(statement.__sql).bind(...statement.__values);
+        }),
+      ),
+  };
+  return wrapped as unknown as D1Database;
 }
 
 async function getJson(
@@ -499,6 +556,107 @@ test("profile, empty states, and account isolation are enforced", async () => {
     assert.equal(bobDeleteAliceData.status, 404);
   } finally {
     store.close();
+    ctx.close();
+  }
+});
+
+test("hosted queries avoid D1 LIKE pattern limits for long titles and genres", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    ctx.env.DB = limitCheckingDb(ctx.db.db);
+    const longTitle = "The Lord of the Rings: The Fellowship of the Ring";
+    const longGenre = "Очень длинный жанр для проверки лимита D1";
+    const record: RecommendationRecord = {
+      title: {
+        id: "tt-limit",
+        imdbId: "tt-limit",
+        title: longTitle,
+        year: 2001,
+        kind: "film",
+        genres: [longGenre],
+        plot: "",
+      },
+      signals: {
+        kp: {
+          rank: 1,
+          kpId: "1",
+          title: longTitle,
+          countries: ["США"],
+        },
+      },
+      rankScore: 8,
+      score: 8,
+      baseScore: 7.9,
+      sourceCount: 1,
+      baseSourceCount: 1,
+      updatedAt: "2026-12-27T12:00:00.000Z",
+    };
+    const snapshot: RecsSnapshot = {
+      manifest: {
+        schemaVersion: 1,
+        generatedAt: NOW,
+        counts: { recommendations: 1, ratings: 0, skips: 0 },
+        meta: {
+          totalTitles: 1,
+          totalRatings: 0,
+          lastRefreshAt: null,
+          recommendationsUpdatedAt: null,
+          sourceStatuses: [],
+        },
+        profile: buildHistoryProfile([]),
+      },
+      recommendations: [record],
+      ratings: [],
+      skips: [],
+    };
+    const sync = await createSyncTokenViaApi(ctx, "alice");
+    await seedActiveSnapshot(ctx, sync.token, snapshot);
+    const params = new URLSearchParams({ q: longTitle, genres: longGenre });
+    const { status, body } = await getJson(
+      ctx,
+      `/api/recommendations?${params}`,
+    );
+    assert.equal(status, 200);
+    assert.equal(body.total, 1);
+    assert.equal(body.items[0].title.id, "tt-limit");
+  } finally {
+    ctx.close();
+  }
+});
+
+test("hosted query and criteria validation enforce the D1 bound parameter budget", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const sync = await createSyncTokenViaApi(ctx, "alice");
+    await seedActiveSnapshot(ctx, sync.token, makeFixtureSnapshot());
+    ctx.env.DB = limitCheckingDb(ctx.db.db);
+    const params = new URLSearchParams();
+    for (let i = 0; i < 40; i += 1) params.append("genres", `g${i}`);
+    for (let i = 0; i < 40; i += 1) params.append("excludeGenres", `ex${i}`);
+    for (let i = 0; i < 20; i += 1) params.append("countries", `c${i}`);
+
+    const recRes = await getJson(ctx, `/api/recommendations?${params}`);
+    assert.equal(recRes.status, 400);
+    assert.match(recRes.body.error, /too many filter values/i);
+
+    const criteriaRes = await hostedRequest(
+      ctx.app,
+      ctx.env,
+      "/api/me/criteria",
+      {
+        method: "PUT",
+        headers: clerkHeaders("alice"),
+        body: JSON.stringify({ criteria: params.toString() }),
+      },
+    );
+    assert.equal(criteriaRes.status, 400);
+    assert.match(
+      ((await criteriaRes.json()) as { error: string }).error,
+      /too many filter values/i,
+    );
+    const me = await getJson(ctx, "/api/me");
+    assert.equal((me.body as { criteria: string }).criteria, "");
+  } finally {
     ctx.close();
   }
 });

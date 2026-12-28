@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { RecsStore } from "../src/recs/db.ts";
 import { SNAPSHOT_LIMITS, type RecsSnapshot } from "../src/recs/snapshot.ts";
 import type { RecommendationRecord } from "../src/recs/types.ts";
+import type { D1Database } from "../src/hosted/d1.ts";
+import {
+  commitUpload as repoCommitUpload,
+  startUpload as repoStartUpload,
+} from "../src/hosted/repo-sync.ts";
 import {
   HOSTED_ORIGIN,
   clerkHeaders,
@@ -189,6 +194,20 @@ async function commitUpload(
   uploadId: string,
 ): Promise<Response> {
   return syncPost(ctx, `/api/sync/${uploadId}/commit`, token, {});
+}
+
+function withBatchPause(db: D1Database, hook: () => Promise<void>): D1Database {
+  let used = false;
+  return {
+    prepare: (sql) => db.prepare(sql),
+    async batch(statements) {
+      if (!used) {
+        used = true;
+        await hook();
+      }
+      return db.batch(statements);
+    },
+  };
 }
 
 function count(
@@ -548,6 +567,122 @@ test("orphan ratings fail commit and retried batches stay idempotent", async () 
     assert.equal(count(ctx, "upload_skips", "upload_id = ?", [retryUpload]), 2);
     const retryCommit = await commitUpload(ctx, token, retryUpload);
     assert.equal(retryCommit.status, 200);
+  } finally {
+    ctx.close();
+  }
+});
+
+test("startUpload does not delete a snapshot committed while start is between read and batch", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const { token } = await createToken(ctx);
+    const snapshot = makeSnapshot();
+    const firstUpload = await uploadAll(ctx, token, snapshot);
+    assert.equal((await commitUpload(ctx, token, firstUpload)).status, 200);
+    const secondUpload = await uploadAll(ctx, token, snapshot);
+
+    let committedDuringPause = false;
+    const wrapped = withBatchPause(ctx.db.db, async () => {
+      await repoCommitUpload(
+        ctx.db.db,
+        "user_alice",
+        secondUpload,
+        "2026-12-28T00:01:00.000Z",
+      );
+      committedDuringPause = true;
+    });
+    const third = await repoStartUpload(
+      wrapped,
+      "user_alice",
+      snapshot.manifest,
+      NOW,
+    );
+    assert.equal(committedDuringPause, true);
+    const account = ctx.sql(
+      "SELECT active_upload_id FROM accounts WHERE user_id = ?",
+      ["user_alice"],
+    )[0]!;
+    assert.equal(account.active_upload_id, secondUpload);
+    assert.equal(
+      count(
+        ctx,
+        "uploads",
+        "user_id = ? AND upload_id = ? AND committed_at IS NOT NULL",
+        ["user_alice", secondUpload],
+      ),
+      1,
+    );
+    assert.equal(
+      count(ctx, "user_recommendations", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        secondUpload,
+      ]),
+      2,
+    );
+    assert.equal(
+      count(ctx, "uploads", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        third.uploadId,
+      ]),
+      1,
+    );
+  } finally {
+    ctx.close();
+  }
+});
+
+test("commitUpload cannot activate an upload deleted by a concurrent start", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const { token } = await createToken(ctx);
+    const snapshot = makeSnapshot();
+    const firstUpload = await uploadAll(ctx, token, snapshot);
+    assert.equal((await commitUpload(ctx, token, firstUpload)).status, 200);
+    const secondUpload = await uploadAll(ctx, token, snapshot);
+
+    let concurrentUploadId = "";
+    const wrapped = withBatchPause(ctx.db.db, async () => {
+      const started = await repoStartUpload(
+        ctx.db.db,
+        "user_alice",
+        snapshot.manifest,
+        "2026-12-28T00:01:00.000Z",
+      );
+      concurrentUploadId = started.uploadId;
+    });
+    await assert.rejects(
+      () => repoCommitUpload(wrapped, "user_alice", secondUpload, NOW),
+      (error: unknown) =>
+        error instanceof Error &&
+        (error as Error & { status?: number }).status === 404,
+    );
+
+    const account = ctx.sql(
+      "SELECT active_upload_id FROM accounts WHERE user_id = ?",
+      ["user_alice"],
+    )[0]!;
+    assert.equal(account.active_upload_id, firstUpload);
+    assert.equal(
+      count(ctx, "user_recommendations", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        firstUpload,
+      ]),
+      2,
+    );
+    assert.equal(
+      count(ctx, "uploads", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        secondUpload,
+      ]),
+      0,
+    );
+    assert.equal(
+      count(ctx, "uploads", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        concurrentUploadId,
+      ]),
+      1,
+    );
   } finally {
     ctx.close();
   }

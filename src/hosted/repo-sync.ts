@@ -56,13 +56,20 @@ export async function startUpload(
   manifest: SnapshotManifest,
   now: string,
 ): Promise<{ uploadId: string }> {
-  const account = await ensureAccount(db, userId, now);
+  await ensureAccount(db, userId, now);
   const uploadId = crypto.randomUUID();
-  const activeUploadId = account.activeUploadId ?? "";
   await db.batch([
     db
-      .prepare("DELETE FROM uploads WHERE user_id = ? AND upload_id <> ?")
-      .bind(userId, activeUploadId),
+      .prepare(
+        `DELETE FROM uploads
+         WHERE user_id = ?
+           AND committed_at IS NULL
+           AND upload_id <> COALESCE(
+             (SELECT active_upload_id FROM accounts WHERE user_id = ?),
+             ''
+           )`,
+      )
+      .bind(userId, userId),
     db
       .prepare(
         `INSERT INTO uploads(user_id, upload_id, schema_version, expected_recommendations,
@@ -216,10 +223,9 @@ export async function commitUpload(
   const upload = await getUpload(db, userId, uploadId);
   if (!upload) throw new HttpError(404, "Upload not found");
   const account = await getAccount(db, userId);
-  const activeUploadId = account?.activeUploadId ?? null;
 
   if (upload.committedAt !== null) {
-    if (activeUploadId === uploadId) {
+    if (account?.activeUploadId === uploadId) {
       return {
         syncedAt: upload.committedAt,
         counts: {
@@ -261,43 +267,74 @@ export async function commitUpload(
     throw new HttpError(409, "Upload incomplete");
   }
 
-  const statements: D1PreparedStatement[] = [];
-  if (activeUploadId === null) {
-    statements.push(
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO user_skips(user_id, title_id, skipped_at)
-           SELECT user_id, title_id, skipped_at FROM upload_skips
-           WHERE user_id = ? AND upload_id = ?`,
-        )
-        .bind(userId, uploadId),
-    );
-  }
-  statements.push(
+  const counts: SnapshotCounts = {
+    recommendations: upload.expectedRecommendations,
+    ratings: upload.expectedRatings,
+    skips: upload.expectedSkips,
+  };
+  // All claim/switch/cleanup decisions are made inside one D1 batch against
+  // current rows, so a concurrent start/commit can never activate or delete a
+  // missing snapshot.
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE uploads SET committed_at = ?
+         WHERE user_id = ? AND upload_id = ? AND committed_at IS NULL`,
+      )
+      .bind(now, userId, uploadId),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO user_skips(user_id, title_id, skipped_at)
+         SELECT user_id, title_id, skipped_at FROM upload_skips
+         WHERE user_id = ? AND upload_id = ?
+           AND EXISTS (
+             SELECT 1 FROM uploads
+             WHERE user_id = ? AND upload_id = ? AND committed_at = ?
+           )
+           AND EXISTS (
+             SELECT 1 FROM accounts
+             WHERE user_id = ? AND active_upload_id IS NULL
+           )`,
+      )
+      .bind(userId, uploadId, userId, uploadId, now, userId),
     db
       .prepare(
         `UPDATE accounts
          SET active_upload_id = ?, last_sync_at = ?, updated_at = ?
-         WHERE user_id = ?`,
+         WHERE user_id = ?
+           AND EXISTS (
+             SELECT 1 FROM uploads
+             WHERE user_id = ? AND upload_id = ? AND committed_at = ?
+           )`,
       )
-      .bind(uploadId, now, now, userId),
+      .bind(uploadId, now, now, userId, userId, uploadId, now),
     db
       .prepare(
-        `UPDATE uploads SET committed_at = ?
-         WHERE user_id = ? AND upload_id = ?`,
+        `DELETE FROM uploads
+         WHERE user_id = ? AND upload_id <> ?
+           AND EXISTS (
+             SELECT 1 FROM accounts
+             WHERE user_id = ? AND active_upload_id = ?
+           )
+           AND EXISTS (
+             SELECT 1 FROM uploads
+             WHERE user_id = ? AND upload_id = ? AND committed_at IS NOT NULL
+           )`,
       )
-      .bind(now, userId, uploadId),
-    db
-      .prepare("DELETE FROM uploads WHERE user_id = ? AND upload_id <> ?")
-      .bind(userId, uploadId),
-  );
-  await db.batch(statements);
-  return {
-    syncedAt: now,
-    counts: {
-      recommendations: upload.expectedRecommendations,
-      ratings: upload.expectedRatings,
-      skips: upload.expectedSkips,
-    },
-  };
+      .bind(userId, uploadId, userId, uploadId, userId, uploadId),
+  ]);
+  const claimed = Number(results[0]?.meta?.changes ?? 0) > 0;
+  if (claimed) {
+    return { syncedAt: now, counts };
+  }
+  const latestUpload = await getUpload(db, userId, uploadId);
+  if (!latestUpload) throw new HttpError(404, "Upload not found");
+  const latestAccount = await getAccount(db, userId);
+  if (
+    latestUpload.committedAt !== null &&
+    latestAccount?.activeUploadId === uploadId
+  ) {
+    return { syncedAt: latestUpload.committedAt, counts };
+  }
+  throw new HttpError(409, "Upload conflict");
 }

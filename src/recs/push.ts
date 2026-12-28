@@ -3,8 +3,14 @@ import { RecsStore } from "./db.ts";
 import {
   SNAPSHOT_LIMITS,
   type RecsSnapshot,
+  type SnapshotBatchKind,
   type SnapshotCounts,
 } from "./snapshot.ts";
+import {
+  SnapshotValidationError,
+  parseSnapshotBatch,
+  parseSnapshotManifest,
+} from "./snapshot-validate.ts";
 
 export const DEFAULT_RECS_SERVER = "https://recs.alexjust.xyz";
 
@@ -70,12 +76,51 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function chunk<T>(items: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
+function jsonByteLength(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+/**
+ * Validate every item and split it into batches that respect both the item
+ * count cap and the server's encoded JSON body cap.
+ */
+function buildValidatedBatches(
+  kind: SnapshotBatchKind,
+  rawItems: unknown[],
+  maxItemsPerBatch: number,
+): unknown[][] {
+  const batches: unknown[][] = [];
+  const envelopeBytes = jsonByteLength({ kind, items: [] });
+  for (let index = 0; index < rawItems.length; index += maxItemsPerBatch) {
+    const parsed = parseSnapshotBatch({
+      kind,
+      items: rawItems.slice(index, index + maxItemsPerBatch),
+    });
+    let current: unknown[] = [];
+    let currentBytes = envelopeBytes;
+    for (const item of parsed.items) {
+      const itemBytes = jsonByteLength(item);
+      const addedBytes = itemBytes + (current.length > 0 ? 1 : 0);
+      if (
+        current.length > 0 &&
+        currentBytes + addedBytes > SNAPSHOT_LIMITS.maxBatchBodyBytes
+      ) {
+        batches.push(current);
+        current = [];
+        currentBytes = envelopeBytes;
+      }
+      const firstAddedBytes = itemBytes;
+      if (envelopeBytes + firstAddedBytes > SNAPSHOT_LIMITS.maxBatchBodyBytes) {
+        throw new SnapshotValidationError(
+          `A ${kind} item exceeds the ${SNAPSHOT_LIMITS.maxBatchBodyBytes}-byte batch limit`,
+        );
+      }
+      current.push(item);
+      currentBytes += itemBytes + (current.length > 1 ? 1 : 0);
+    }
+    if (current.length > 0) batches.push(current);
   }
-  return chunks;
+  return batches;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -170,29 +215,48 @@ export async function pushRecsSnapshot(
     throw lastError ?? new Error("Sync failed");
   }
 
-  const start = await postJson("/api/sync/start", options.snapshot.manifest);
+  const manifest = parseSnapshotManifest(options.snapshot.manifest);
+  const snapshotCounts = options.snapshot.manifest.counts;
+  if (
+    options.snapshot.recommendations.length !==
+      snapshotCounts.recommendations ||
+    options.snapshot.ratings.length !== snapshotCounts.ratings ||
+    options.snapshot.skips.length !== snapshotCounts.skips
+  ) {
+    throw new SnapshotValidationError(
+      "Snapshot arrays do not match manifest.counts",
+    );
+  }
+  const recommendationBatches = buildValidatedBatches(
+    "recommendations",
+    options.snapshot.recommendations,
+    SNAPSHOT_LIMITS.maxRecommendationsPerBatch,
+  );
+  const ratingBatches = buildValidatedBatches(
+    "ratings",
+    options.snapshot.ratings,
+    SNAPSHOT_LIMITS.maxRatingsPerBatch,
+  );
+  const skipBatches = buildValidatedBatches(
+    "skips",
+    options.snapshot.skips,
+    SNAPSHOT_LIMITS.maxSkipsPerBatch,
+  );
+
+  const start = await postJson("/api/sync/start", manifest);
   if (typeof start.uploadId !== "string" || start.uploadId === "") {
     throw new Error(`Invalid response from ${base}/api/sync/start`);
   }
   const uploadId = start.uploadId;
   const batchesPath = `/api/sync/${encodeURIComponent(uploadId)}/batches`;
 
-  for (const items of chunk(
-    options.snapshot.recommendations,
-    SNAPSHOT_LIMITS.maxRecommendationsPerBatch,
-  )) {
+  for (const items of recommendationBatches) {
     await postJson(batchesPath, { kind: "recommendations", items });
   }
-  for (const items of chunk(
-    options.snapshot.ratings,
-    SNAPSHOT_LIMITS.maxRatingsPerBatch,
-  )) {
+  for (const items of ratingBatches) {
     await postJson(batchesPath, { kind: "ratings", items });
   }
-  for (const items of chunk(
-    options.snapshot.skips,
-    SNAPSHOT_LIMITS.maxSkipsPerBatch,
-  )) {
+  for (const items of skipBatches) {
     await postJson(batchesPath, { kind: "skips", items });
   }
 

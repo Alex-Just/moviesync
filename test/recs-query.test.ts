@@ -8,7 +8,7 @@ import {
 import { rowToRecommendation, rowToTitleMeta } from "../src/recs/records.ts";
 import { buildMetaData } from "../src/recs/meta.ts";
 
-test("buildRecommendationFilter builds bounded filters with escaped LIKE params", () => {
+test("buildRecommendationFilter builds bounded filters without D1-unsafe LIKE patterns", () => {
   const filter = buildRecommendationFilter({
     q: "50%_off",
     genres: ["Sci-Fi", "Drama"],
@@ -29,16 +29,38 @@ test("buildRecommendationFilter builds bounded filters with escaped LIKE params"
   assert.equal(filter.offset, 0);
   assert.match(filter.orderBy, /^t\.title COLLATE NOCASE ASC/);
   assert.deepEqual(filter.params.slice(0, 5), [
-    "%50\\%\\_off%",
-    "%50\\%\\_off%",
-    "%|sci-fi|%",
-    "%|drama|%",
-    "%|horror|%",
+    "50%_off",
+    "50%_off",
+    "|sci-fi|",
+    "|drama|",
+    "|horror|",
   ]);
+  assert.ok(
+    filter.where.every((clause) => !clause.includes("LIKE")),
+    "D1 caps LIKE patterns at 50 bytes; use instr/lower instead",
+  );
+  assert.ok(
+    filter.where.some((clause) =>
+      clause.includes("instr(lower(t.title), lower(?)) > 0"),
+    ),
+  );
+  assert.ok(
+    filter.where.some((clause) =>
+      clause.includes(
+        "instr(lower(COALESCE(t.original_title, '')), lower(?)) > 0",
+      ),
+    ),
+  );
   assert.equal(
-    filter.where.filter((clause) => clause.includes("r.genres_text LIKE ?"))
-      .length,
+    filter.where.filter((clause) =>
+      clause.includes("instr(r.genres_text, ?) > 0"),
+    ).length,
     2,
+  );
+  assert.ok(
+    filter.where.some((clause) =>
+      clause.includes("instr(r.genres_text, ?) = 0"),
+    ),
   );
   assert.ok(
     filter.where.some((clause) =>

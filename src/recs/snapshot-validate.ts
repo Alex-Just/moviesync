@@ -229,13 +229,22 @@ export function parseSnapshotManifest(value: unknown): SnapshotManifest {
     "manifest.profile",
     65_536,
   );
-  return {
+  const parsedManifest: SnapshotManifest = {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     generatedAt,
     counts,
     meta,
     profile,
   };
+  const encodedBytes = new TextEncoder().encode(
+    JSON.stringify(parsedManifest),
+  ).byteLength;
+  if (encodedBytes > SNAPSHOT_LIMITS.maxStartBodyBytes) {
+    fail(
+      `manifest must be at most ${SNAPSHOT_LIMITS.maxStartBodyBytes} bytes when encoded`,
+    );
+  }
+  return parsedManifest;
 }
 
 function parseTitle(value: unknown, index: number): RecTitleMeta {

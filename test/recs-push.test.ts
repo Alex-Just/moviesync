@@ -9,11 +9,13 @@ import {
   pushRecsSnapshot,
   runRecsPush,
 } from "../src/recs/push.ts";
-import type {
-  RecsSnapshot,
-  SnapshotRating,
-  SnapshotSkip,
+import {
+  SNAPSHOT_LIMITS,
+  type RecsSnapshot,
+  type SnapshotRating,
+  type SnapshotSkip,
 } from "../src/recs/snapshot.ts";
+import { SnapshotValidationError } from "../src/recs/snapshot-validate.ts";
 import type { RecommendationRecord, RecSignals } from "../src/recs/types.ts";
 
 interface CapturedRequest {
@@ -22,6 +24,7 @@ interface CapturedRequest {
   authorization: string | null;
   contentType: string | null;
   body: unknown;
+  bodyBytes: number;
 }
 
 function makeRec(i: number): RecommendationRecord {
@@ -123,7 +126,9 @@ function makeFetch(
   let call = 0;
   return async (input, init) => {
     const url = String(input);
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const rawBody = init?.body ? String(init.body) : "";
+    const body = rawBody ? JSON.parse(rawBody) : undefined;
+    const bodyBytes = new TextEncoder().encode(rawBody).byteLength;
     const headers = new Headers(init?.headers);
     captured.push({
       url,
@@ -131,6 +136,7 @@ function makeFetch(
       authorization: headers.get("authorization"),
       contentType: headers.get("content-type"),
       body,
+      bodyBytes,
     });
     call += 1;
     const override = options.before?.({ url, call, body });
@@ -327,6 +333,65 @@ test("pushRecsSnapshot fails immediately on non-retryable errors without leaking
     },
   );
   assert.equal(authCaptured.length, 1);
+});
+
+test("pushRecsSnapshot splits batches by encoded byte budget including Cyrillic", async () => {
+  const snapshot = makeSnapshot(0, 0, 0);
+  const file = snapshot.manifest;
+  file.counts.recommendations = 8;
+  for (let index = 0; index < 8; index += 1) {
+    const rec = makeRec(index);
+    rec.title.plot = "Ж".repeat(8000);
+    rec.signals = {
+      imdb: { description: "d".repeat(30_000) },
+    } as unknown as RecSignals;
+    snapshot.recommendations.push(rec);
+  }
+  const captured: CapturedRequest[] = [];
+  await pushRecsSnapshot({
+    server: "https://recs.example.test",
+    token: "msr_bytes",
+    snapshot,
+    fetchImpl: makeFetch(snapshot, captured),
+    sleep: async () => {},
+  });
+  const recBatches = captured.filter(
+    (request) =>
+      request.url.endsWith("/batches") &&
+      (request.body as { kind: string }).kind === "recommendations",
+  );
+  assert.ok(recBatches.length > 1, "byte budget must force multiple batches");
+  let total = 0;
+  for (const batch of recBatches) {
+    assert.ok(
+      batch.bodyBytes <= SNAPSHOT_LIMITS.maxBatchBodyBytes,
+      `batch was ${batch.bodyBytes} bytes`,
+    );
+    total += (batch.body as { items: unknown[] }).items.length;
+  }
+  assert.equal(total, 8);
+});
+
+test("pushRecsSnapshot validates locally before making any request", async () => {
+  const snapshot = makeSnapshot(1, 0, 0);
+  snapshot.recommendations[0]!.title.year = 1700;
+  let called = false;
+  await assert.rejects(
+    () =>
+      pushRecsSnapshot({
+        server: "https://recs.example.test",
+        token: "msr_invalid_snapshot",
+        snapshot,
+        fetchImpl: (async () => {
+          called = true;
+          throw new Error("should not fetch");
+        }) as typeof fetch,
+        sleep: async () => {},
+      }),
+    (error: unknown) =>
+      error instanceof SnapshotValidationError && /year/.test(error.message),
+  );
+  assert.equal(called, false);
 });
 
 test("runRecsPush reports missing DB, uploads a real snapshot, and writes a safe summary", async () => {

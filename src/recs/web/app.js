@@ -265,6 +265,7 @@ let currentUser = null;
 let currentAccount = null;
 let eventsBound = false;
 let suppressCriteriaSave = false;
+let criteriaDirty = false;
 let criteriaSaveTimer = 0;
 let pendingCriteria = null;
 let criteriaSaveFailed = false;
@@ -682,7 +683,8 @@ function storedCriteriaState(raw, view) {
 function saveSearchCriteria() {
   const raw = criteriaParamsFromState().toString();
   if (hostedMode) {
-    if (!suppressCriteriaSave) queueCriteriaSave(raw);
+    if (!criteriaDirty || suppressCriteriaSave) return;
+    queueCriteriaSave(raw);
     return;
   }
   try {
@@ -690,6 +692,10 @@ function saveSearchCriteria() {
   } catch {
     // Storage can be unavailable (private mode, disabled cookies); ignore.
   }
+}
+
+function markCriteriaDirty() {
+  criteriaDirty = true;
 }
 
 function queueCriteriaSave(raw) {
@@ -723,6 +729,7 @@ async function flushCriteriaSave(keepalive) {
     }
     if (!response.ok) throw new Error("criteria save failed");
     criteriaSaveFailed = false;
+    if (pendingCriteria === null) criteriaDirty = false;
   } catch {
     if (!criteriaSaveFailed) {
       criteriaSaveFailed = true;
@@ -1190,6 +1197,7 @@ function applyControls(mode = "push") {
 function commitStateChange(mode = "push") {
   window.clearTimeout(searchTimer);
   state.page = 1;
+  markCriteriaDirty();
   syncControls();
   syncUrl(mode);
   hideError();
@@ -1205,6 +1213,7 @@ function resetFilters() {
   window.clearTimeout(searchTimer);
   closeAllMultiPanels();
   els.advancedFilters.open = false;
+  markCriteriaDirty();
   syncControls();
   syncUrl("push");
   hideError();
@@ -2587,6 +2596,7 @@ function bindEvents() {
       state.q = els.qInput.value.trim();
       state.page = 1;
       els.resetButton.hidden = !hasActiveFilters();
+      markCriteriaDirty();
       syncUrl("replace");
       hideError();
       loadRecommendations();
@@ -2887,6 +2897,9 @@ function showSignedOutView(message) {
   currentAccount = null;
   currentPage = null;
   meta = null;
+  criteriaDirty = false;
+  pendingCriteria = null;
+  window.clearTimeout(criteriaSaveTimer);
   if (els.cards) els.cards.replaceChildren();
   if (els.skippedCards) els.skippedCards.replaceChildren();
   if (els.pagination) els.pagination.replaceChildren();

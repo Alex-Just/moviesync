@@ -34,6 +34,7 @@ import {
   wipeUserData,
 } from "./repo-accounts.ts";
 import {
+  assertHostedRecommendationQueryLimits,
   getActiveMeta,
   getActiveProfile,
   getActiveTitleDetail,
@@ -198,6 +199,9 @@ export function createHostedApp(options: HostedAppOptions) {
       SNAPSHOT_LIMITS.maxCriteriaLength + 1024,
     );
     const criteria = parseCriteriaBody(body);
+    assertHostedRecommendationQueryLimits(
+      parseRecommendationsQuery(new URLSearchParams(criteria)),
+    );
     await saveCriteria(c.env.DB, c.get("userId"), criteria, nowIso());
     return c.json({ criteria });
   });
