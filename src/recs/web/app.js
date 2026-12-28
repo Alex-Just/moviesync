@@ -2797,7 +2797,7 @@ function applyHostedCopy() {
       "Use Skip on a card or in a title's detail dialog to hide it from every Picks view in your account. Your ratings stay untouched.";
   }
   if (els.footerScope)
-    els.footerScope.textContent = "Hosted at recs.alexjust.xyz";
+    els.footerScope.textContent = "Hosted at movies.alexjust.xyz";
   if (els.footerNote) {
     els.footerNote.textContent =
       "Synced from your local Moviesync app, read-only";

@@ -19,7 +19,7 @@ import {
 } from "./helpers/hosted-bridge.ts";
 
 const CLI = path.resolve(import.meta.dirname, "../src/cli.ts");
-const APP_ORIGIN = "https://recs.alexjust.xyz";
+const APP_ORIGIN = "https://movies.alexjust.xyz";
 
 function makeRecord(input: {
   id: string;

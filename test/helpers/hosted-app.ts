@@ -3,7 +3,7 @@ import type { AuthService, AuthUser } from "../../src/hosted/auth.ts";
 import type { HostedEnv } from "../../src/hosted/env.ts";
 import { createTestDb, type TestDb } from "./d1-sqlite.ts";
 
-export const HOSTED_ORIGIN = "https://recs.alexjust.xyz";
+export const HOSTED_ORIGIN = "https://movies.alexjust.xyz";
 
 export const DEFAULT_USERS: Record<string, AuthUser> = {
   user_alice: {
@@ -62,8 +62,8 @@ export function createHostedTestApp(
   const env: HostedEnv = {
     DB: db.db,
     APP_ORIGIN: HOSTED_ORIGIN,
-    CLERK_ACCOUNTS_URL: "https://accounts.recs.alexjust.xyz",
-    CLERK_FRONTEND_API: "https://clerk.recs.alexjust.xyz",
+    CLERK_ACCOUNTS_URL: "https://accounts.movies.alexjust.xyz",
+    CLERK_FRONTEND_API: "https://clerk.movies.alexjust.xyz",
     CLERK_PUBLISHABLE_KEY: "pk_test_example",
     CLERK_SECRET_KEY: "sk_test_example",
     CLERK_JWT_KEY: "jwt-key-placeholder",

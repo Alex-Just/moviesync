@@ -5,7 +5,7 @@ Status: Awaiting approval
 
 ## Intent
 
-Make Moviesync Recs a normal public web app at `https://recs.alexjust.xyz` where each person signs in, gets recommendations ranked from their own ratings, and has their filters, skips, and profile persisted to their account.
+Make Moviesync Recs a normal public web app at `https://movies.alexjust.xyz` where each person signs in, gets recommendations ranked from their own ratings, and has their filters, skips, and profile persisted to their account.
 
 The existing local app stays the collector and the source of truth for taste data. Scraping and scoring continue to run on each user's machine with their own Chrome sessions; the hosted app receives a sanitized snapshot and serves account-scoped browsing. This keeps all six sites, preserves the current scoring ensemble, never stores third-party cookies, and lets the hosted service run for free.
 
@@ -31,8 +31,8 @@ The existing local app stays the collector and the source of truth for taste dat
 
 - **Ingestion:** No site offers a self-serve API for a user's own ratings; four prohibit automated access; picks depend on personalized site feeds. The only low-risk, high-fidelity path is local-first collection + snapshot upload.
 - **Free hosting:** Cloudflare Workers/D1 has the only zero-card, no-pause, no-expiry free tier with no overage billing. Clerk Hobby provides 50k monthly retained users with no card and prebuilt hosted sign-in/account pages.
-- **DNS:** `alexjust.xyz` is on Namecheap nameservers with active email forwarding MX records. Cloudflare Workers custom domains require an active Cloudflare zone (nameserver move). **Cloudflare Pages custom domains support a subdomain on external DNS via a CNAME**, so the app can live at `recs.alexjust.xyz` without moving DNS or touching email. Pages Functions run on the same Workers runtime and can bind D1.
-- **Clerk production:** requires a custom production domain. Using `recs.alexjust.xyz` as the Clerk primary domain yields Account Portal links at `https://accounts.recs.alexjust.xyz` and requires five Namecheap CNAMEs shown by Clerk (`clerk.recs`, `accounts.recs`, `clkmail.recs`, and two DKIM records).
+- **DNS:** `alexjust.xyz` is on Namecheap nameservers with active email forwarding MX records. Cloudflare Workers custom domains require an active Cloudflare zone (nameserver move). **Cloudflare Pages custom domains support a subdomain on external DNS via a CNAME**, so the app can live at `movies.alexjust.xyz` without moving DNS or touching email. Pages Functions run on the same Workers runtime and can bind D1.
+- **Clerk production:** requires a custom production domain. Using `movies.alexjust.xyz` as the Clerk primary domain yields Account Portal links at `https://accounts.movies.alexjust.xyz` and requires five Namecheap CNAMEs shown by Clerk (`clerk.movies`, `accounts.movies`, `clkmail.movies`, and two DKIM records).
 - **Clerk SPA sessions:** Clerk session tokens in the `__session` cookie are short-lived (~60 s) and a client-side SDK keeps them fresh. A hosted-only Account Portal flow without ClerkJS cannot keep an open SPA authenticated, and its handshake cannot run on static Pages assets. Hosted pages therefore load the Clerk browser SDK from the instance's FAPI and send a fresh session token as `Authorization: Bearer` on API requests; Clerk's Account Portal remains the sign-in/up/account profile UI. This requires a Clerk-aware CSP on the hosted origin (the local app keeps its strict self-only CSP).
 - **Free limits that matter:** Workers/Pages Functions 10 ms CPU per request and 100k requests/day; D1 500 MB/DB, 5M reads/day, 100k writes/day, 2 MB max row; static asset requests are free. Hosted handlers stay thin, reads paginate, snapshots are capped at 2,000 recommendations, and uploads are batched.
 - **No timer/cron requirement:** snapshots are pushed by users; no scheduled hosted job is needed for the first release. Static assets carry security headers through Pages `_headers`, and API responses carry them from the Function. One unauthenticated webhook endpoint exists for Clerk `user.deleted` cleanup.
@@ -45,7 +45,7 @@ Research compared three stacks:
 2. **Railway Free + existing Node server + SQLite volume + Better Auth** — minimum rewrite, but sleeps, no custom domain on free containers, and the $5 credit can run out mid-month.
 3. **Cloudflare/Render + Neon Postgres + Better Auth** — durable Postgres, but more moving parts, UI and email work, and Render sleeps.
 
-Chosen: **1, via Cloudflare Pages Functions**. Pages is selected over standalone Workers only because it allows the Namecheap CNAME setup for `recs.alexjust.xyz`; the runtime, D1, Clerk choice, and app code remain the same. This is a deliberate, documented deviation from the research report's "Workers" label.
+Chosen: **1, via Cloudflare Pages Functions**. Pages is selected over standalone Workers only because it allows the Namecheap CNAME setup for `movies.alexjust.xyz`; the runtime, D1, Clerk choice, and app code remain the same. This is a deliberate, documented deviation from the research report's "Workers" label.
 
 Ingestion path chosen by the user: **their own recommendations**, via local CLI sync. Export upload and shared-catalog options are rejected for this release.
 
@@ -62,22 +62,22 @@ Local machine                                      Cloudflare Pages + Functions
 │            (small versioned snapshot)│          │  Hono app + Clerk backend    │
 └──────────────────────────────────────┘          │  D1 (SQLite)                 │
                                                   └──────────────────────────────┘
-Browser → https://recs.alexjust.xyz → Clerk Account Portal sign-in/account links
+Browser → https://movies.alexjust.xyz → Clerk Account Portal sign-in/account links
 ```
 
 ### Hosting and DNS
 
 - Pages project name: `moviesync-recs`; static output directory `src/recs/web`; Pages Function at `functions/api/[[path]].ts` delegates to the shared app handler in `src/hosted/`.
 - D1 database `moviesync-recs`, binding `DB`; migrations in `src/hosted/migrations/0001_init.sql`; managed by Wrangler.
-- First deploy is on `<project>.pages.dev`; production custom domain is `recs.alexjust.xyz`.
+- First deploy is on `<project>.pages.dev`; production custom domain is `movies.alexjust.xyz`.
 - Namecheap records (documented in README/deploy notes):
   - `CNAME recs → moviesync-recs.pages.dev` (added only after adding the custom domain in Pages).
-  - Clerk production domain `recs.alexjust.xyz` CNAMEs from the Clerk Domains page (`clerk.recs`, `accounts.recs`, `clkmail.recs`, `clk._domainkey.recs`, `clk2._domainkey.recs`; exact targets are instance-specific). Existing MX/apex records stay untouched.
+  - Clerk production domain `movies.alexjust.xyz` CNAMEs from the Clerk Domains page (`clerk.movies`, `accounts.movies`, `clkmail.movies`, `clk._domainkey.movies`, `clk2._domainkey.movies`; exact targets are instance-specific). Existing MX/apex records stay untouched.
 - Environment/config:
   - `DB` D1 binding.
-  - `APP_ORIGIN=https://recs.alexjust.xyz` (used for `authorizedParties` and allowed redirect origins).
-  - `CLERK_ACCOUNTS_URL=https://accounts.recs.alexjust.xyz` (hosted Account Portal base for sign-in/up/account links).
-  - `CLERK_FRONTEND_API=https://clerk.recs.alexjust.xyz` (FAPI host that serves the Clerk browser SDK and receives SDK calls).
+  - `APP_ORIGIN=https://movies.alexjust.xyz` (used for `authorizedParties` and allowed redirect origins).
+  - `CLERK_ACCOUNTS_URL=https://accounts.movies.alexjust.xyz` (hosted Account Portal base for sign-in/up/account links).
+  - `CLERK_FRONTEND_API=https://clerk.movies.alexjust.xyz` (FAPI host that serves the Clerk browser SDK and receives SDK calls).
   - `CLERK_PUBLISHABLE_KEY` (public; returned by `/api/config` for ClerkJS initialization).
   - Secrets: `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` (networkless JWT verification), `CLERK_WEBHOOK_SIGNING_SECRET` (Clerk `user.deleted` webhook). Local dev uses git-ignored `.dev.vars`.
 - Static `_headers` sets security headers for hosted assets with a Clerk-aware CSP: self plus the instance FAPI host for `script-src`/`connect-src`, `https://challenges.cloudflare.com` and `https://*.protect.clerk.com` as required by Clerk, `img-src` incl. `https://img.clerk.com`, `style-src 'self' 'unsafe-inline'` (Clerk's runtime CSS-in-JS), `worker-src 'self' blob:`, and the existing frame/base/form/object restrictions. The Function applies the same hosted policy to API responses. The local server's stricter self-only CSP is unchanged.
@@ -85,7 +85,7 @@ Browser → https://recs.alexjust.xyz → Clerk Account Portal sign-in/account l
 
 ### Authentication and profile management
 
-- **Clerk Hobby production instance** with primary domain `recs.alexjust.xyz`. The hosted frontend loads the Clerk browser SDK from the instance FAPI (`<FAPI>/npm/@clerk/clerk-js@<pinned-major>/dist/browser.js`; exact major verified against npm at implementation) and calls `Clerk.load({ telemetry: false })`. This handles the production session/cookie handshake after Account Portal redirects and keeps session tokens fresh for an open SPA.
+- **Clerk Hobby production instance** with primary domain `movies.alexjust.xyz`. The hosted frontend loads the Clerk browser SDK from the instance FAPI (`<FAPI>/npm/@clerk/clerk-js@<pinned-major>/dist/browser.js`; exact major verified against npm at implementation) and calls `Clerk.load({ telemetry: false })`. This handles the production session/cookie handshake after Account Portal redirects and keeps session tokens fresh for an open SPA.
 - `/api/config` returns `{ hosted: true, accountsUrl, clerkFrontendApi, clerkPublishableKey }` on hosted and `{ hosted: false }` locally. The frontend builds `<accountsUrl>/sign-in?redirect_url=<current>`, `/sign-up?redirect_url=<current>`, and `/user?redirect_url=<current>`. Sign-in returns to the same URL so filters in the URL survive.
 - Every hosted data fetch sends `Authorization: Bearer <clerk.session.getToken()>`; ClerkJS refreshes the token as needed. Backend session verification uses `@clerk/backend`'s `authenticateRequest` with `authorizedParties: [APP_ORIGIN]`, `acceptsToken: "session_token"`, and `jwtKey` for networkless verification. `userId` from Clerk is the only account key. Cookies alone are not relied on for API auth.
 - Hosted API returns `401` for unauthenticated `/api/*` (except `/api/config`, `/api/health`, and the signed Clerk webhook). The frontend shows a signed-out landing panel with Sign in / Create account buttons instead of failing.
@@ -137,7 +137,7 @@ skips: { titleId, skippedAt }[]           // local skips, applied only on first 
 - Commit: `POST /api/sync/:uploadId/commit` (empty JSON body). Verifies uploaded row counts equal manifest counts for recommendations, ratings, and skips, and that ratings have matching titles; rejects incomplete uploads with `409` and leaves the old snapshot active. On success, one D1 batch: if the account had no prior active snapshot, copy staged `upload_skips` into `user_skips` (`INSERT OR IGNORE ... SELECT`); set `accounts.active_upload_id`/`last_sync_at`; mark upload committed; delete older uploads for the user (cascade removes old snapshot rows and staged skips). On later syncs staged skips are validated but ignored. Commit is idempotent if the same upload is already active. The previous snapshot remains readable until the atomic switch.
 - Authentication: `Authorization: Bearer msr_<32 random bytes base64url>`. Only SHA-256 hash, prefix, and metadata are stored. Token verification is constant-flow by hashing and lookup; `last_used_at` updates on start. Bearer endpoints ignore Clerk cookies. Creation requires a Clerk session + same-origin mutation guard; tokens are listed by prefix/label/timestamps, shown in plaintext once at creation, revocable, max 20 per user.
 - CLI `moviesync recs push`:
-  - Flags `--server <url>` (default `https://recs.alexjust.xyz`; env `MOVIESYNC_RECS_SERVER`) and `--token <token>` (env `MOVIESYNC_RECS_TOKEN`). HTTPS required except loopback `http://127.0.0.1` for tests/dev. `--home` works; `--config`, `--existing`, `--yes`, `--limit`, `--verbose`, `--port` rejected for push. No Chrome or config needed.
+  - Flags `--server <url>` (default `https://movies.alexjust.xyz`; env `MOVIESYNC_RECS_SERVER`) and `--token <token>` (env `MOVIESYNC_RECS_TOKEN`). HTTPS required except loopback `http://127.0.0.1` for tests/dev. `--home` works; `--config`, `--existing`, `--yes`, `--limit`, `--verbose`, `--port` rejected for push. No Chrome or config needed.
   - Reads local `recs.sqlite3` (helpful error if missing), exports snapshot, uploads recommendations, ratings, and skip batches sequentially (skips are still uploaded so manifest counts are complete), then commits. Retries network/5xx/429 twice with short backoff; 4xx fails immediately with server error. Never prints the token. Prints a concise summary (picks, ratings, skips, server).
   - Local skips are imported on first commit only. After linking, hosted skips are managed on the web and later pushes do not overwrite or re-import local skips (staged skips are ignored by the server after the first snapshot).
 
@@ -204,15 +204,15 @@ The existing static files remain the UI; hosted mode is detected via `/api/confi
   - Shared query/record refactor covered by existing and new parity tests (hosted results match local `RecsStore` for representative filters/sorts/pages).
 - `npm run typecheck` covers `src/**/*.ts`, `functions/**/*.ts`, and `test/**/*.ts` (hosted code uses narrow local D1/Pages types to avoid conflicting global Workers types).
 - `qlty check --all` and `qlty fmt --all` clean.
-- Browser QA: existing flat/contrast/mobile audit still passes on local mode; hosted mode tested in a harness with a fake Clerk SDK/auth bridge against the real app handler for signed-out, onboarding, consent + token creation/revoke, criteria persistence across reload, skip/unskip, sync panel, delete, and CSP/console cleanliness (Clerk domains allowed, no other external requests). Final deployed smoke test on `https://recs.alexjust.xyz` once credentials/DNS are configured, including a real Clerk sign-in and `moviesync recs push`.
+- Browser QA: existing flat/contrast/mobile audit still passes on local mode; hosted mode tested in a harness with a fake Clerk SDK/auth bridge against the real app handler for signed-out, onboarding, consent + token creation/revoke, criteria persistence across reload, skip/unskip, sync panel, delete, and CSP/console cleanliness (Clerk domains allowed, no other external requests). Final deployed smoke test on `https://movies.alexjust.xyz` once credentials/DNS are configured, including a real Clerk sign-in and `moviesync recs push`.
 - README: document hosted app usage, `recs push`, tokens, account/privacy model, sync behavior, API additions, deployment, and the exact Namecheap DNS records. No breaking changes to existing docs.
 
 ## Deployment rollout (needs external accounts/access)
 
 1. Implement + tests on a feature branch; open PR (do not merge until reviewed).
 2. Create Cloudflare Pages project `moviesync-recs` and D1 `moviesync-recs`; apply migration; set env/secrets; deploy to `*.pages.dev`.
-3. Add custom domain `recs.alexjust.xyz` to Pages; add Namecheap CNAME `recs → moviesync-recs.pages.dev`; verify HTTPS.
-4. Create Clerk production instance with primary domain `recs.alexjust.xyz`; add Clerk's Namecheap CNAMEs; set production keys/secrets; redeploy. Add the Clerk webhook endpoint `https://recs.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; store its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET`.
+3. Add custom domain `movies.alexjust.xyz` to Pages; add Namecheap CNAME `recs → moviesync-recs.pages.dev`; verify HTTPS.
+4. Create Clerk production instance with primary domain `movies.alexjust.xyz`; add Clerk's Namecheap CNAMEs; set production keys/secrets; redeploy. Add the Clerk webhook endpoint `https://movies.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; store its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET`.
 5. Run a real sync from local `recs.sqlite3` (after accepting the in-app sync disclosure/consent), verify picks/filters/skips/profile/account isolation, sign-out, token revoke, delete synced data, webhook cleanup, and security headers on the live domain.
 6. If Cloudflare/Clerk account access isn't available in this environment, stop after code/tests and hand over exact commands/records to the user; no fake deployment claims.
 

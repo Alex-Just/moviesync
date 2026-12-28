@@ -3,9 +3,9 @@ compatibility_date = "2026-12-28"
 pages_build_output_dir = "src/recs/web"
 
 [vars]
-APP_ORIGIN = "https://recs.alexjust.xyz"
-CLERK_ACCOUNTS_URL = "https://accounts.recs.alexjust.xyz"
-CLERK_FRONTEND_API = "https://clerk.recs.alexjust.xyz"
+APP_ORIGIN = "https://movies.alexjust.xyz"
+CLERK_ACCOUNTS_URL = "https://accounts.movies.alexjust.xyz"
+CLERK_FRONTEND_API = "https://clerk.movies.alexjust.xyz"
 
 [[d1_databases]]
 binding = "DB"

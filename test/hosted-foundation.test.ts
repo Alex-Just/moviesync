@@ -15,7 +15,7 @@ import {
 import { createTestDb } from "./helpers/d1-sqlite.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const ORIGIN = "https://recs.alexjust.xyz";
+const ORIGIN = "https://movies.alexjust.xyz";
 
 function fakeAuth(): AuthService {
   return {
@@ -29,8 +29,8 @@ function makeEnv(db: HostedEnv["DB"]): HostedEnv {
   return {
     DB: db,
     APP_ORIGIN: ORIGIN,
-    CLERK_ACCOUNTS_URL: "https://accounts.recs.alexjust.xyz",
-    CLERK_FRONTEND_API: "https://clerk.recs.alexjust.xyz",
+    CLERK_ACCOUNTS_URL: "https://accounts.movies.alexjust.xyz",
+    CLERK_FRONTEND_API: "https://clerk.movies.alexjust.xyz",
     CLERK_PUBLISHABLE_KEY: "pk_test_example",
     CLERK_SECRET_KEY: "sk_test_example",
   };
@@ -49,10 +49,10 @@ function parseHeadersFile(text: string): Record<string, string> {
 test("hosted security headers match the Pages _headers file and differ from local CSP", () => {
   const csp = HOSTED_SECURITY_HEADERS["content-security-policy"];
   assert.ok(csp);
-  assert.match(csp, /https:\/\/clerk\.recs\.alexjust\.xyz/);
+  assert.match(csp, /https:\/\/clerk\.movies\.alexjust\.xyz/);
   assert.match(
     csp,
-    /script-src 'self' https:\/\/clerk\.recs\.alexjust\.xyz https:\/\/challenges\.cloudflare\.com https:\/\/\*\.protect\.clerk\.com;/,
+    /script-src 'self' https:\/\/clerk\.movies\.alexjust\.xyz https:\/\/challenges\.cloudflare\.com https:\/\/\*\.protect\.clerk\.com;/,
   );
   assert.match(csp, /style-src 'self' 'unsafe-inline'/);
   assert.match(csp, /img-src 'self' https: data: https:\/\/img\.clerk\.com/);
@@ -182,8 +182,8 @@ test("hosted app exposes public config/health with headers and JSON 404/405", as
     assert.equal(configRes.status, 200);
     assert.deepEqual(await configRes.json(), {
       hosted: true,
-      accountsUrl: "https://accounts.recs.alexjust.xyz",
-      clerkFrontendApi: "https://clerk.recs.alexjust.xyz",
+      accountsUrl: "https://accounts.movies.alexjust.xyz",
+      clerkFrontendApi: "https://clerk.movies.alexjust.xyz",
       clerkPublishableKey: "pk_test_example",
     });
     assert.equal(
