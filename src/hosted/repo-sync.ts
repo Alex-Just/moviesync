@@ -1,0 +1,303 @@
+import { genresText } from "../recs/query.ts";
+import { siteMaskForSignals } from "../recs/records.ts";
+import type { SnapshotCounts, SnapshotManifest } from "../recs/snapshot.ts";
+import type { ValidatedSnapshotBatch } from "../recs/snapshot-validate.ts";
+import type { D1Database, D1PreparedStatement } from "./d1.ts";
+import { HttpError } from "./errors.ts";
+import { ensureAccount, getAccount } from "./repo-accounts.ts";
+
+export interface UploadRow {
+  userId: string;
+  uploadId: string;
+  expectedRecommendations: number;
+  expectedRatings: number;
+  expectedSkips: number;
+  generatedAt: string;
+  metaJson: string;
+  profileJson: string;
+  createdAt: string;
+  committedAt: string | null;
+}
+
+function rowToUpload(row: Record<string, unknown>): UploadRow {
+  return {
+    userId: String(row.user_id),
+    uploadId: String(row.upload_id),
+    expectedRecommendations: Number(row.expected_recommendations),
+    expectedRatings: Number(row.expected_ratings),
+    expectedSkips: Number(row.expected_skips),
+    generatedAt: String(row.generated_at),
+    metaJson: String(row.meta_json),
+    profileJson: String(row.profile_json),
+    createdAt: String(row.created_at),
+    committedAt: row.committed_at == null ? null : String(row.committed_at),
+  };
+}
+
+export async function getUpload(
+  db: D1Database,
+  userId: string,
+  uploadId: string,
+): Promise<UploadRow | null> {
+  const row = await db
+    .prepare(
+      `SELECT user_id, upload_id, expected_recommendations, expected_ratings,
+              expected_skips, generated_at, meta_json, profile_json, created_at, committed_at
+       FROM uploads WHERE user_id = ? AND upload_id = ?`,
+    )
+    .bind(userId, uploadId)
+    .first<Record<string, unknown>>();
+  return row ? rowToUpload(row) : null;
+}
+
+export async function startUpload(
+  db: D1Database,
+  userId: string,
+  manifest: SnapshotManifest,
+  now: string,
+): Promise<{ uploadId: string }> {
+  const account = await ensureAccount(db, userId, now);
+  const uploadId = crypto.randomUUID();
+  const activeUploadId = account.activeUploadId ?? "";
+  await db.batch([
+    db
+      .prepare("DELETE FROM uploads WHERE user_id = ? AND upload_id <> ?")
+      .bind(userId, activeUploadId),
+    db
+      .prepare(
+        `INSERT INTO uploads(user_id, upload_id, schema_version, expected_recommendations,
+          expected_ratings, expected_skips, generated_at, meta_json, profile_json, created_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        userId,
+        uploadId,
+        manifest.schemaVersion,
+        manifest.counts.recommendations,
+        manifest.counts.ratings,
+        manifest.counts.skips,
+        manifest.generatedAt,
+        JSON.stringify(manifest.meta),
+        JSON.stringify(manifest.profile),
+        now,
+      ),
+    db
+      .prepare("UPDATE accounts SET updated_at = ? WHERE user_id = ?")
+      .bind(now, userId),
+  ]);
+  return { uploadId };
+}
+
+function recommendationStatements(
+  db: D1Database,
+  userId: string,
+  uploadId: string,
+  batch: Extract<ValidatedSnapshotBatch, { kind: "recommendations" }>,
+): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [];
+  const titleStatement = db.prepare(
+    `INSERT OR REPLACE INTO user_titles(user_id, upload_id, id, imdb_id, title,
+      original_title, year, kind, genres, plot, poster_url, runtime)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const recStatement = db.prepare(
+    `INSERT OR REPLACE INTO user_recommendations(user_id, upload_id, title_id,
+      rank_score, score, base_score, quality, source_count, site_mask, genres_text,
+      signals, updated_at)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const record of batch.items) {
+    const title = record.title;
+    statements.push(
+      titleStatement.bind(
+        userId,
+        uploadId,
+        title.id,
+        title.imdbId ?? null,
+        title.title,
+        title.originalTitle ?? null,
+        title.year ?? null,
+        title.kind,
+        JSON.stringify(title.genres),
+        title.plot,
+        title.posterUrl ?? null,
+        title.runtime ?? null,
+      ),
+      recStatement.bind(
+        userId,
+        uploadId,
+        title.id,
+        record.rankScore,
+        record.score,
+        record.baseScore,
+        record.quality ?? null,
+        record.sourceCount,
+        siteMaskForSignals(record.signals),
+        genresText(title.genres),
+        JSON.stringify(record.signals),
+        record.updatedAt,
+      ),
+    );
+  }
+  return statements;
+}
+
+export async function addUploadBatch(
+  db: D1Database,
+  userId: string,
+  uploadId: string,
+  batch: ValidatedSnapshotBatch,
+  _now: string,
+): Promise<void> {
+  const upload = await getUpload(db, userId, uploadId);
+  if (!upload) throw new HttpError(404, "Upload not found");
+  if (upload.committedAt !== null) {
+    throw new HttpError(409, "Upload already committed");
+  }
+  if (batch.items.length === 0) return;
+
+  let statements: D1PreparedStatement[];
+  if (batch.kind === "recommendations") {
+    statements = recommendationStatements(db, userId, uploadId, batch);
+  } else if (batch.kind === "ratings") {
+    const statement = db.prepare(
+      `INSERT OR REPLACE INTO user_ratings(user_id, upload_id, title_id, site,
+        raw_value, normalized, observed_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?)`,
+    );
+    statements = batch.items.map((item) =>
+      statement.bind(
+        userId,
+        uploadId,
+        item.titleId,
+        item.site,
+        item.rawValue,
+        item.normalized,
+        item.observedAt,
+      ),
+    );
+  } else {
+    const statement = db.prepare(
+      `INSERT OR REPLACE INTO upload_skips(user_id, upload_id, title_id, skipped_at)
+       VALUES(?, ?, ?, ?)`,
+    );
+    statements = batch.items.map((item) =>
+      statement.bind(userId, uploadId, item.titleId, item.skippedAt),
+    );
+  }
+  await db.batch(statements);
+}
+
+async function countForUpload(
+  db: D1Database,
+  table:
+    | "user_recommendations"
+    | "user_titles"
+    | "user_ratings"
+    | "upload_skips",
+  userId: string,
+  uploadId: string,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ? AND upload_id = ?`,
+    )
+    .bind(userId, uploadId)
+    .first<{ n?: unknown }>();
+  return Number(row?.n) || 0;
+}
+
+export async function commitUpload(
+  db: D1Database,
+  userId: string,
+  uploadId: string,
+  now: string,
+): Promise<{ syncedAt: string; counts: SnapshotCounts }> {
+  const upload = await getUpload(db, userId, uploadId);
+  if (!upload) throw new HttpError(404, "Upload not found");
+  const account = await getAccount(db, userId);
+  const activeUploadId = account?.activeUploadId ?? null;
+
+  if (upload.committedAt !== null) {
+    if (activeUploadId === uploadId) {
+      return {
+        syncedAt: upload.committedAt,
+        counts: {
+          recommendations: upload.expectedRecommendations,
+          ratings: upload.expectedRatings,
+          skips: upload.expectedSkips,
+        },
+      };
+    }
+    throw new HttpError(409, "Upload already committed");
+  }
+
+  const [recs, titles, ratings, skips, orphanRow] = await Promise.all([
+    countForUpload(db, "user_recommendations", userId, uploadId),
+    countForUpload(db, "user_titles", userId, uploadId),
+    countForUpload(db, "user_ratings", userId, uploadId),
+    countForUpload(db, "upload_skips", userId, uploadId),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM user_ratings x
+         WHERE x.user_id = ? AND x.upload_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM user_titles t
+             WHERE t.user_id = x.user_id AND t.upload_id = x.upload_id
+               AND t.id = x.title_id
+           )`,
+      )
+      .bind(userId, uploadId)
+      .first<{ n?: unknown }>(),
+  ]);
+  const orphanRatings = Number(orphanRow?.n) || 0;
+  if (
+    recs !== upload.expectedRecommendations ||
+    titles !== upload.expectedRecommendations ||
+    ratings !== upload.expectedRatings ||
+    skips !== upload.expectedSkips ||
+    orphanRatings > 0
+  ) {
+    throw new HttpError(409, "Upload incomplete");
+  }
+
+  const statements: D1PreparedStatement[] = [];
+  if (activeUploadId === null) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO user_skips(user_id, title_id, skipped_at)
+           SELECT user_id, title_id, skipped_at FROM upload_skips
+           WHERE user_id = ? AND upload_id = ?`,
+        )
+        .bind(userId, uploadId),
+    );
+  }
+  statements.push(
+    db
+      .prepare(
+        `UPDATE accounts
+         SET active_upload_id = ?, last_sync_at = ?, updated_at = ?
+         WHERE user_id = ?`,
+      )
+      .bind(uploadId, now, now, userId),
+    db
+      .prepare(
+        `UPDATE uploads SET committed_at = ?
+         WHERE user_id = ? AND upload_id = ?`,
+      )
+      .bind(now, userId, uploadId),
+    db
+      .prepare("DELETE FROM uploads WHERE user_id = ? AND upload_id <> ?")
+      .bind(userId, uploadId),
+  );
+  await db.batch(statements);
+  return {
+    syncedAt: now,
+    counts: {
+      recommendations: upload.expectedRecommendations,
+      ratings: upload.expectedRatings,
+      skips: upload.expectedSkips,
+    },
+  };
+}

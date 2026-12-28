@@ -4,7 +4,10 @@ import { BadRequestError } from "../recs/query-params.ts";
 import { SNAPSHOT_LIMITS } from "../recs/snapshot.ts";
 import {
   SnapshotValidationError,
+  parseCommitBody,
   parseCriteriaBody,
+  parseSnapshotBatch,
+  parseSnapshotManifest,
   parseTokenCreateBody,
 } from "../recs/snapshot-validate.ts";
 import type { AuthService } from "./auth.ts";
@@ -13,6 +16,7 @@ import { HttpError } from "./errors.ts";
 import {
   HOSTED_SECURITY_HEADERS,
   NO_STORE_HEADERS,
+  assertJsonContentType,
   assertSameOriginJson,
   readBoundedJson,
   readBoundedText,
@@ -23,8 +27,10 @@ import {
   listSyncTokens,
   revokeSyncToken,
   saveCriteria,
+  verifySyncToken,
   wipeUserData,
 } from "./repo-accounts.ts";
+import { addUploadBatch, commitUpload, startUpload } from "./repo-sync.ts";
 
 export interface HostedAppOptions {
   authFor: (env: HostedEnv) => AuthService;
@@ -74,6 +80,32 @@ export function createHostedApp(options: HostedAppOptions) {
   };
   app.use("/api/me", requireClerk);
   app.use("/api/me/*", requireClerk);
+
+  const requireSyncToken = async (
+    c: HostedContext,
+    next: () => Promise<void>,
+  ) => {
+    const header = c.req.header("authorization") ?? "";
+    const match = /^Bearer\s+(msr_[A-Za-z0-9_-]+)$/i.exec(header.trim());
+    if (!match) {
+      c.header("www-authenticate", "Bearer");
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const touch = c.req.method === "POST" && c.req.path === "/api/sync/start";
+    const verified = await verifySyncToken(
+      c.env.DB,
+      match[1]!,
+      nowIso(),
+      touch,
+    );
+    if (!verified) {
+      c.header("www-authenticate", "Bearer");
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    c.set("userId", verified.userId);
+    await next();
+  };
+  app.use("/api/sync/*", requireSyncToken);
 
   app.get("/api/config", (c) =>
     c.json({
@@ -180,6 +212,60 @@ export function createHostedApp(options: HostedAppOptions) {
     return c.json({ deleted: true });
   });
   app.all("/api/me/data", (c) => methodNotAllowed(c, "DELETE"));
+
+  app.post("/api/sync/start", async (c) => {
+    assertJsonContentType(c.req.raw);
+    const body = await readBoundedJson(
+      c.req.raw,
+      SNAPSHOT_LIMITS.maxStartBodyBytes,
+    );
+    const manifest = parseSnapshotManifest(body);
+    const result = await startUpload(
+      c.env.DB,
+      c.get("userId"),
+      manifest,
+      nowIso(),
+    );
+    return c.json({ uploadId: result.uploadId, limits: SNAPSHOT_LIMITS });
+  });
+  app.all("/api/sync/start", (c) => methodNotAllowed(c, "POST"));
+
+  app.post("/api/sync/:uploadId/batches", async (c) => {
+    assertJsonContentType(c.req.raw);
+    const body = await readBoundedJson(
+      c.req.raw,
+      SNAPSHOT_LIMITS.maxBatchBodyBytes,
+    );
+    const batch = parseSnapshotBatch(body);
+    const uploadId = c.req.param("uploadId");
+    if (!uploadId || uploadId.length > 100) {
+      throw new HttpError(404, "Upload not found");
+    }
+    await addUploadBatch(c.env.DB, c.get("userId"), uploadId, batch, nowIso());
+    return c.json({ ok: true, kind: batch.kind, count: batch.items.length });
+  });
+  app.all("/api/sync/:uploadId/batches", (c) => methodNotAllowed(c, "POST"));
+
+  app.post("/api/sync/:uploadId/commit", async (c) => {
+    assertJsonContentType(c.req.raw);
+    const body = await readBoundedJson(
+      c.req.raw,
+      SNAPSHOT_LIMITS.maxCommitBodyBytes,
+    );
+    parseCommitBody(body);
+    const uploadId = c.req.param("uploadId");
+    if (!uploadId || uploadId.length > 100) {
+      throw new HttpError(404, "Upload not found");
+    }
+    const result = await commitUpload(
+      c.env.DB,
+      c.get("userId"),
+      uploadId,
+      nowIso(),
+    );
+    return c.json({ ok: true, ...result });
+  });
+  app.all("/api/sync/:uploadId/commit", (c) => methodNotAllowed(c, "POST"));
 
   app.notFound((c) => {
     return applyHeaders(c.json({ error: "Not found" }, 404));

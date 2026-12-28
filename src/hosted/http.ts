@@ -74,14 +74,18 @@ export async function readBoundedJson(
   }
 }
 
-export async function assertSameOriginJson(
-  request: Request,
-  expectedOrigin: string,
-): Promise<void> {
+export function assertJsonContentType(request: Request): void {
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   if (!contentType.startsWith("application/json")) {
     throw new HttpError(415, "Content-Type must be application/json");
   }
+}
+
+export async function assertSameOriginJson(
+  request: Request,
+  expectedOrigin: string,
+): Promise<void> {
+  assertJsonContentType(request);
   const fetchSite = request.headers.get("sec-fetch-site");
   if (
     fetchSite !== null &&

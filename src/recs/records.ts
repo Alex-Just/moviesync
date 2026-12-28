@@ -1,10 +1,38 @@
 import { justwatchSearchUrl } from "./links.ts";
 import { optionalNumber, parseJson } from "./query.ts";
-import type {
-  RecommendationRecord,
-  RecSignals,
-  RecTitleMeta,
+import {
+  REC_SITE_BITS,
+  REC_SITES,
+  type RecommendationRecord,
+  type RecSignals,
+  type RecSite,
+  type RecTitleMeta,
 } from "./types.ts";
+
+export function signalKey(site: RecSite): keyof RecSignals {
+  switch (site) {
+    case "movielens":
+      return "ml";
+    case "criticker":
+      return "cr";
+    case "kinopoisk":
+      return "kp";
+    case "imdb":
+      return "imdb";
+    case "myshows":
+      return "ms";
+    case "letterboxd":
+      return "lb";
+  }
+}
+
+export function siteMaskForSignals(signals: RecSignals): number {
+  let mask = 0;
+  for (const site of REC_SITES) {
+    if (signals[signalKey(site)] != null) mask |= REC_SITE_BITS[site];
+  }
+  return mask;
+}
 
 export function rowToTitleMeta(row: Record<string, unknown>): RecTitleMeta {
   const meta: RecTitleMeta = {

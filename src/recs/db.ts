@@ -13,7 +13,13 @@ import {
   parseJson,
   RECOMMENDATION_SELECT_COLUMNS,
 } from "./query.ts";
-import { rowToRecommendation, rowToTitleMeta } from "./records.ts";
+import {
+  rowToRecommendation,
+  rowToTitleMeta,
+  siteMaskForSignals,
+} from "./records.ts";
+
+export { signalKey } from "./records.ts";
 import { buildHistoryProfile } from "./score.ts";
 import {
   SNAPSHOT_LIMITS,
@@ -25,8 +31,6 @@ import {
   type SnapshotSourceStatus,
 } from "./snapshot.ts";
 import {
-  REC_SITE_BITS,
-  REC_SITES,
   type HistoryProfile,
   type LetterboxdSeed,
   type ProfileRatingInput,
@@ -489,11 +493,7 @@ export class RecsStore {
         posterUrl: meta.posterUrl,
         runtime: meta.runtime,
       });
-      let mask = 0;
-      for (const site of REC_SITES) {
-        if (record.signals[signalKey(site)] != null)
-          mask |= REC_SITE_BITS[site];
-      }
+      const mask = siteMaskForSignals(record.signals);
       insert.run(
         meta.id,
         record.rankScore,
@@ -836,23 +836,6 @@ export class RecsStore {
         updatedRow?.updated != null ? String(updatedRow.updated) : null,
       sourceStatuses: this.listSourceStatuses(),
     });
-  }
-}
-
-export function signalKey(site: RecSite): keyof RecSignals {
-  switch (site) {
-    case "movielens":
-      return "ml";
-    case "criticker":
-      return "cr";
-    case "kinopoisk":
-      return "kp";
-    case "imdb":
-      return "imdb";
-    case "myshows":
-      return "ms";
-    case "letterboxd":
-      return "lb";
   }
 }
 
