@@ -30,20 +30,20 @@ import {
   type SnapshotSkip,
   type SnapshotSourceStatus,
 } from "./snapshot.ts";
-import {
-  type HistoryProfile,
-  type LetterboxdSeed,
-  type ProfileRatingInput,
-  type RatedTitleRef,
-  type RecKind,
-  type RecSignals,
-  type RecSite,
-  type RecommendationPage,
-  type RecommendationRecord,
-  type RecommendationsQuery,
-  type RecTitleMeta,
-  type SourceStatus,
-  type StoredSourceItem,
+import type {
+  HistoryProfile,
+  LetterboxdSeed,
+  ProfileRatingInput,
+  RatedTitleRef,
+  RecKind,
+  RecSignals,
+  RecSite,
+  RecommendationPage,
+  RecommendationRecord,
+  RecommendationsQuery,
+  RecTitleMeta,
+  SourceStatus,
+  StoredSourceItem,
 } from "./types.ts";
 import type { Site } from "../scales.ts";
 
