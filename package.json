@@ -23,13 +23,19 @@
   "scripts": {
     "moviesync": "node src/cli.ts",
     "test": "node --test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "hosted:dev": "wrangler pages dev src/recs/web",
+    "hosted:migrate": "wrangler d1 migrations apply moviesync-recs --remote",
+    "hosted:deploy": "wrangler pages deploy src/recs/web --project-name moviesync-recs --branch main"
   },
   "dependencies": {
+    "@clerk/backend": "^3.41.0",
+    "hono": "^5.0.6",
     "playwright-core": "^1.66.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
   }
 }

@@ -19,3 +19,7 @@ config.json
 chrome-profile/
 chrome.json
 sync.lock
+
+# Hosted local development state and secrets.
+.dev.vars
+.wrangler/

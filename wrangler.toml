@@ -1,0 +1,14 @@
+name = "moviesync-recs"
+compatibility_date = "2026-12-28"
+pages_build_output_dir = "src/recs/web"
+
+[vars]
+APP_ORIGIN = "https://recs.alexjust.xyz"
+CLERK_ACCOUNTS_URL = "https://accounts.recs.alexjust.xyz"
+CLERK_FRONTEND_API = "https://clerk.recs.alexjust.xyz"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moviesync-recs"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "src/hosted/migrations"
