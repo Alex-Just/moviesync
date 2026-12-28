@@ -2342,6 +2342,185 @@ input[type="number"] {
   opacity: 0.7;
 }
 
+/* ---------- Hosted account / auth ---------- */
+
+.account-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.account-name {
+  overflow: hidden;
+  max-width: 180px;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-link {
+  color: var(--accent-strong);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.account-link:hover {
+  text-decoration: underline;
+}
+
+.account-button {
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.account-button:hover {
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.app-shell.is-signed-out #nav-tabs,
+.app-shell.is-signed-out #topbar-meta {
+  display: none;
+}
+
+.app-shell.is-signed-out .view:not(#signed-out-view) {
+  display: none;
+}
+
+.signed-out-view {
+  padding-top: 8px;
+}
+
+.signed-out-card {
+  max-width: 640px;
+  margin: 48px auto 0;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.signed-out-card h1 {
+  font-family: var(--font-serif);
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.signed-out-card p {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.signed-out-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.hosted-onboarding {
+  max-width: 760px;
+  margin: 20px 0 28px;
+  padding: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.hosted-onboarding h2 {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  color: var(--text);
+}
+
+.hosted-onboarding p {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+.onboarding-steps {
+  margin: 16px 0 0 22px;
+  padding: 0;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.onboarding-steps li + li {
+  margin-top: 8px;
+}
+
+.onboarding-steps code {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.hosted-onboarding .btn {
+  margin-top: 18px;
+}
+
+#view-picks.is-onboarding > :not(#hosted-onboarding) {
+  display: none;
+}
+
+.app-shell.is-hosted .topbar {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+@media (max-width: 860px) {
+  .app-shell.is-hosted .account-name {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .app-shell.is-hosted #nav-tabs {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .app-shell.is-hosted .topbar-meta {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .signed-out-card {
+    margin-top: 24px;
+    padding: 22px;
+  }
+
+  .hosted-onboarding {
+    padding: 18px;
+  }
+
+  .account-link {
+    display: none;
+  }
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1080px) {

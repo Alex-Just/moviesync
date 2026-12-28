@@ -138,6 +138,22 @@ const els = {
   tabSkippedCount: document.getElementById("tab-skipped-count"),
   refreshStamp: document.getElementById("refresh-stamp"),
   reloadButton: document.getElementById("reload-button"),
+  shell: document.querySelector(".app-shell"),
+  accountBar: document.getElementById("account-bar"),
+  accountName: document.getElementById("account-name"),
+  accountLink: document.getElementById("account-link"),
+  signOutButton: document.getElementById("sign-out-button"),
+  signedOutView: document.getElementById("signed-out-view"),
+  signedOutMessage: document.getElementById("signed-out-message"),
+  signInLink: document.getElementById("sign-in-link"),
+  signUpLink: document.getElementById("sign-up-link"),
+  hostedOnboarding: document.getElementById("hosted-onboarding"),
+  onboardingProfileButton: document.getElementById("onboarding-profile-button"),
+  skippedEyebrow: document.getElementById("skipped-eyebrow"),
+  skippedHeroCopy: document.getElementById("skipped-hero-copy"),
+  skippedEmptyCopy: document.getElementById("skipped-empty-copy"),
+  footerScope: document.getElementById("footer-scope"),
+  footerNote: document.getElementById("footer-note"),
   statPicks: document.getElementById("stat-picks"),
   statRated: document.getElementById("stat-rated"),
   statRefreshed: document.getElementById("stat-refreshed"),
@@ -220,6 +236,18 @@ let currentPage = null;
 let activeRequest = 0;
 let searchTimer = 0;
 let lastTrigger = null;
+
+const CLERK_JS_MAJOR = "6";
+let hostedMode = false;
+let hostedConfig = null;
+let clerk = null;
+let currentUser = null;
+let currentAccount = null;
+let eventsBound = false;
+let suppressCriteriaSave = false;
+let criteriaSaveTimer = 0;
+let pendingCriteria = null;
+let criteriaSaveFailed = false;
 
 /* ---------- DOM helpers ---------- */
 
@@ -624,14 +652,62 @@ function stateToSearchParams() {
   return params;
 }
 
+function storedCriteriaState(raw, view) {
+  const stored = readStateFromParams(new URLSearchParams(raw));
+  stored.view = view;
+  stored.page = 1;
+  return stored;
+}
+
 function saveSearchCriteria() {
+  const raw = criteriaParamsFromState().toString();
+  if (hostedMode) {
+    if (!suppressCriteriaSave) queueCriteriaSave(raw);
+    return;
+  }
   try {
-    window.localStorage.setItem(
-      CRITERIA_STORAGE_KEY,
-      criteriaParamsFromState().toString(),
-    );
+    window.localStorage.setItem(CRITERIA_STORAGE_KEY, raw);
   } catch {
     // Storage can be unavailable (private mode, disabled cookies); ignore.
+  }
+}
+
+function queueCriteriaSave(raw) {
+  pendingCriteria = raw;
+  window.clearTimeout(criteriaSaveTimer);
+  criteriaSaveTimer = window.setTimeout(() => {
+    void flushCriteriaSave(false);
+  }, 250);
+}
+
+async function flushCriteriaSave(keepalive) {
+  if (!hostedMode || pendingCriteria === null) return;
+  const value = pendingCriteria;
+  pendingCriteria = null;
+  window.clearTimeout(criteriaSaveTimer);
+  try {
+    const response = await fetch("/api/me/criteria", {
+      method: "PUT",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...(await hostedAuthHeaders()),
+      },
+      body: JSON.stringify({ criteria: value }),
+      cache: "no-store",
+      keepalive: Boolean(keepalive),
+    });
+    if (response.status === 401) {
+      showSignedOutView();
+      return;
+    }
+    if (!response.ok) throw new Error("criteria save failed");
+    criteriaSaveFailed = false;
+  } catch {
+    if (!criteriaSaveFailed) {
+      criteriaSaveFailed = true;
+      showToast("Could not save filter preferences.");
+    }
   }
 }
 
@@ -643,10 +719,7 @@ function loadStoredCriteriaState(view) {
     return null;
   }
   if (raw === null) return null;
-  const stored = readStateFromParams(new URLSearchParams(raw));
-  stored.view = view;
-  stored.page = 1;
-  return stored;
+  return storedCriteriaState(raw, view);
 }
 
 function syncUrl(mode = "push") {
@@ -729,17 +802,38 @@ function clientValidationError() {
 
 /* ---------- API ---------- */
 
+async function hostedAuthHeaders() {
+  if (!hostedMode || !clerk) return {};
+  try {
+    const token = await clerk.session?.getToken?.();
+    return token ? { authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+function unreachableMessage() {
+  return hostedMode
+    ? "Could not reach Moviesync. Check your connection and try again."
+    : "Could not reach the local Moviesync server. Is it still running?";
+}
+
+function handleApiUnauthorized() {
+  if (hostedMode) showSignedOutView();
+}
+
 async function apiGet(path) {
   let response;
   try {
     response = await fetch(path, {
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(await hostedAuthHeaders()),
+      },
       cache: "no-store",
     });
   } catch {
-    throw new Error(
-      "Could not reach the local Moviesync server. Is it still running?",
-    );
+    throw new Error(unreachableMessage());
   }
   let payload = null;
   try {
@@ -748,6 +842,7 @@ async function apiGet(path) {
     payload = null;
   }
   if (!response.ok) {
+    if (response.status === 401) handleApiUnauthorized();
     const message =
       payload && typeof payload.error === "string"
         ? payload.error
@@ -757,21 +852,22 @@ async function apiGet(path) {
   return payload;
 }
 
-async function apiSend(path, method) {
+async function apiSend(path, method, body) {
   let response;
   try {
-    response = await fetch(path, {
+    const init = {
       method,
       headers: {
         accept: "application/json",
         "content-type": "application/json",
+        ...(await hostedAuthHeaders()),
       },
       cache: "no-store",
-    });
+    };
+    if (body !== undefined) init.body = JSON.stringify(body);
+    response = await fetch(path, init);
   } catch {
-    throw new Error(
-      "Could not reach the local Moviesync server. Is it still running?",
-    );
+    throw new Error(unreachableMessage());
   }
   let payload = null;
   try {
@@ -780,6 +876,7 @@ async function apiSend(path, method) {
     payload = null;
   }
   if (!response.ok) {
+    if (response.status === 401) handleApiUnauthorized();
     const message =
       payload && typeof payload.error === "string"
         ? payload.error
@@ -836,9 +933,10 @@ async function skipTitle(titleId, titleText) {
     await apiSend(`/api/titles/${encodeURIComponent(titleId)}/skip`, "POST");
     if (els.detailDialog.open) els.detailDialog.close();
     const label = titleText ? `“${titleText}”` : "Title";
-    showToast(`${label} skipped — hidden locally from picks`, "Undo", () =>
-      unskipTitle(titleId, titleText),
-    );
+    const skippedMessage = hostedMode
+      ? `${label} skipped — hidden from your picks`
+      : `${label} skipped — hidden locally from picks`;
+    showToast(skippedMessage, "Undo", () => unskipTitle(titleId, titleText));
     await refreshAfterSkipChange();
   } catch (error) {
     showToast(errorMessage(error));
@@ -2314,10 +2412,13 @@ function renderSkipped(data) {
   const total = typeof data.total === "number" ? data.total : items.length;
   setSkippedBadge(total);
   els.skippedError.hidden = true;
+  const skipScope = hostedMode
+    ? "hidden from every Picks view in your account"
+    : "hidden from every Picks view on this device";
   els.skippedSummary.textContent =
     total === 0
       ? "No skipped titles"
-      : `${fmtNumber(total)} skipped title${total === 1 ? "" : "s"} · hidden from every Picks view on this device`;
+      : `${fmtNumber(total)} skipped title${total === 1 ? "" : "s"} · ${skipScope}`;
   if (items.length === 0) {
     els.skippedCards.replaceChildren();
     els.skippedCards.hidden = true;
@@ -2392,6 +2493,7 @@ function renderView() {
     : isSkipped
       ? "Skipped — Moviesync Recs"
       : "Moviesync Recs";
+  applyOnboardingState();
 }
 
 function setView(view) {
@@ -2413,6 +2515,12 @@ function bindEvents() {
     tab.addEventListener("click", () => setView(tab.dataset.view));
   });
   els.reloadButton.addEventListener("click", () => reloadAll());
+  els.signOutButton.addEventListener("click", () => {
+    void signOutHosted();
+  });
+  els.onboardingProfileButton.addEventListener("click", () =>
+    setView("profile"),
+  );
   els.retryButton.addEventListener("click", () => reloadAll());
   els.profileRetryButton.addEventListener("click", () => loadProfile());
   els.skippedRetryButton.addEventListener("click", () => loadSkipped());
@@ -2603,29 +2711,170 @@ function bindEvents() {
     else if (state.view === "skipped") loadSkipped();
     else loadRecommendations();
   });
+  window.addEventListener("pagehide", () => {
+    if (hostedMode) void flushCriteriaSave(true);
+  });
 }
 
-async function init() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlState = readStateFromParams(urlParams);
-  let restored = false;
-  if (urlHasExplicitCriteria(urlParams)) {
-    // Deep links and reloads with criteria take precedence over stored criteria.
-    state = urlState;
-  } else {
-    const storedState = loadStoredCriteriaState(urlState.view);
-    if (storedState) {
-      state = storedState;
-      restored = true;
-    } else {
-      state = urlState;
-    }
-  }
+function bindEventsOnce() {
+  if (eventsBound) return;
+  eventsBound = true;
   bindEvents();
+}
+
+/* ---------- Hosted auth / boot ---------- */
+
+function applyHostedCopy() {
+  if (!hostedMode) return;
+  if (els.skippedEyebrow)
+    els.skippedEyebrow.textContent = "Hidden from your picks";
+  if (els.skippedHeroCopy) {
+    els.skippedHeroCopy.textContent =
+      "Titles you skip are hidden from every Picks view in your account. Your ratings on the six sites are untouched — restore a title to bring it back.";
+  }
+  if (els.skippedEmptyCopy) {
+    els.skippedEmptyCopy.textContent =
+      "Use Skip on a card or in a title's detail dialog to hide it from every Picks view in your account. Your ratings stay untouched.";
+  }
+  if (els.footerScope)
+    els.footerScope.textContent = "Hosted at recs.alexjust.xyz";
+  if (els.footerNote) {
+    els.footerNote.textContent =
+      "Synced from your local Moviesync app, read-only";
+  }
+}
+
+function applyOnboardingState() {
+  const noSnapshot =
+    hostedMode &&
+    currentAccount !== null &&
+    currentAccount.hasSnapshot === false;
+  if (els.hostedOnboarding) {
+    els.hostedOnboarding.hidden = !(noSnapshot && state.view === "picks");
+  }
+  if (els.picksView)
+    els.picksView.classList.toggle("is-onboarding", noSnapshot);
+}
+
+async function loadHostedConfig() {
+  try {
+    const response = await fetch("/api/config", {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) return { hosted: false };
+    const config = await response.json();
+    return config && config.hosted === true ? config : { hosted: false };
+  } catch {
+    return { hosted: false };
+  }
+}
+
+function loadScript(src, dataset) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    Object.assign(script.dataset, dataset);
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener(
+      "error",
+      () => reject(new Error("Could not load sign-in service")),
+      { once: true },
+    );
+    document.head.appendChild(script);
+  });
+}
+
+async function loadClerk(config) {
+  const base = String(config.clerkFrontendApi ?? "").replace(/\/$/, "");
+  const key = String(config.clerkPublishableKey ?? "");
+  if (!base || !key) throw new Error("Sign-in is not configured");
+  await loadScript(
+    `${base}/npm/@clerk/clerk-js@${CLERK_JS_MAJOR}/dist/clerk.browser.js`,
+    { clerkPublishableKey: key },
+  );
+  const instance = window.Clerk;
+  if (!instance || typeof instance.load !== "function") {
+    throw new Error("Sign-in SDK unavailable");
+  }
+  await instance.load({ telemetry: false });
+  return instance;
+}
+
+function updateAccountLinks() {
+  if (!hostedConfig) return;
+  const base = String(hostedConfig.accountsUrl ?? "").replace(/\/$/, "");
+  const redirect = encodeURIComponent(window.location.href);
+  if (els.signInLink) {
+    els.signInLink.href = `${base}/sign-in?redirect_url=${redirect}`;
+  }
+  if (els.signUpLink) {
+    els.signUpLink.href = `${base}/sign-up?redirect_url=${redirect}`;
+  }
+  if (els.accountLink) {
+    els.accountLink.href = `${base}/user?redirect_url=${redirect}`;
+  }
+}
+
+function showSignedOutView(message) {
+  if (els.shell) els.shell.classList.add("is-signed-out");
+  if (els.signedOutView) els.signedOutView.hidden = false;
+  if (els.accountBar) els.accountBar.hidden = true;
+  if (els.hostedOnboarding) els.hostedOnboarding.hidden = true;
+  if (els.picksView) els.picksView.classList.remove("is-onboarding");
+  if (els.signedOutMessage) {
+    els.signedOutMessage.textContent =
+      message ||
+      "Your picks, saved filters, skips, and profile are tied to your account. Sign in or create an account to continue.";
+  }
+  updateAccountLinks();
+  currentUser = null;
+  currentAccount = null;
+  currentPage = null;
+  meta = null;
+  if (els.cards) els.cards.replaceChildren();
+  if (els.skippedCards) els.skippedCards.replaceChildren();
+  if (els.pagination) els.pagination.replaceChildren();
+}
+
+function renderAccountBar() {
+  if (!currentUser || !els.accountBar) return;
+  const display = currentUser.email || currentUser.name || "Account";
+  els.accountName.textContent = display;
+  els.accountName.title =
+    currentUser.name && currentUser.email ? currentUser.name : display;
+  updateAccountLinks();
+  els.accountBar.hidden = false;
+}
+
+function showSignedInShell() {
+  if (els.shell) els.shell.classList.remove("is-signed-out");
+  if (els.signedOutView) els.signedOutView.hidden = true;
+  applyHostedCopy();
+}
+
+async function signOutHosted() {
+  try {
+    await clerk?.signOut?.();
+  } catch {
+    // Even if Clerk sign-out fails, show the signed-out view.
+  }
+  showSignedOutView();
+}
+
+async function initWithState(nextState, restored) {
+  state = nextState;
   els.advancedFilters.open = advancedFilterCount() > 0;
   syncControls();
   renderView();
-  if (restored) syncUrl("replace");
+  if (restored) {
+    const previousSuppress = suppressCriteriaSave;
+    suppressCriteriaSave = hostedMode;
+    syncUrl("replace");
+    suppressCriteriaSave = previousSuppress;
+  }
   try {
     await loadMeta();
   } catch (error) {
@@ -2638,4 +2887,78 @@ async function init() {
   else await loadRecommendations();
 }
 
-void init();
+async function initLocal() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlState = readStateFromParams(urlParams);
+  let restored = false;
+  let next = urlState;
+  if (!urlHasExplicitCriteria(urlParams)) {
+    const storedState = loadStoredCriteriaState(urlState.view);
+    if (storedState) {
+      next = storedState;
+      restored = true;
+    }
+  }
+  bindEventsOnce();
+  await initWithState(next, restored);
+}
+
+async function bootHosted() {
+  hostedMode = true;
+  if (els.shell) els.shell.classList.add("is-hosted");
+  try {
+    clerk = await loadClerk(hostedConfig);
+  } catch {
+    showSignedOutView(
+      "Sign-in is temporarily unavailable. Please reload the page.",
+    );
+    return;
+  }
+  if (!clerk.user) {
+    showSignedOutView();
+    return;
+  }
+  let me;
+  try {
+    me = await apiGet("/api/me");
+  } catch {
+    showSignedOutView();
+    return;
+  }
+  currentAccount = me;
+  currentUser = me.user || {
+    id: clerk.user.id,
+    email: clerk.user.primaryEmailAddress?.emailAddress ?? undefined,
+    name: clerk.user.fullName ?? undefined,
+  };
+  showSignedInShell();
+  renderAccountBar();
+  bindEventsOnce();
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlState = readStateFromParams(urlParams);
+  let next = urlState;
+  let restored = false;
+  if (
+    !urlHasExplicitCriteria(urlParams) &&
+    typeof me.criteria === "string" &&
+    me.criteria !== ""
+  ) {
+    next = storedCriteriaState(me.criteria, urlState.view);
+    restored = true;
+  }
+  await initWithState(next, restored);
+}
+
+async function boot() {
+  const config = await loadHostedConfig();
+  if (!config.hosted) {
+    hostedMode = false;
+    await initLocal();
+    return;
+  }
+  hostedConfig = config;
+  await bootHosted();
+}
+
+void boot();

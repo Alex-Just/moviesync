@@ -206,6 +206,10 @@ export async function startRecsServer(
         return;
       }
       try {
+        if (pathname === "/api/config") {
+          sendJson(res, 200, { hosted: false });
+          return;
+        }
         if (pathname === "/api/recommendations") {
           const query = parseRecommendationsQuery(url.searchParams);
           sendJson(res, 200, store.queryRecommendations(query));
