@@ -10,5 +10,5 @@ CLERK_FRONTEND_API = "https://clerk.recs.alexjust.xyz"
 [[d1_databases]]
 binding = "DB"
 database_name = "moviesync-recs"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "8368bcef-fc31-4bd1-98ef-f106a5737b8e"
 migrations_dir = "src/hosted/migrations"

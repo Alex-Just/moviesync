@@ -31,6 +31,8 @@ exclude_patterns = [
   "**/vendor/**",
   "**/.wrangler/**",
   "**/.superpowers/**",
+  "**/reports/**",
+  "**/research_notes/**",
 ]
 
 test_patterns = [

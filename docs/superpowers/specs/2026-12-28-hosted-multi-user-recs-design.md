@@ -51,7 +51,7 @@ Ingestion path chosen by the user: **their own recommendations**, via local CLI 
 
 ## Architecture
 
-```
+```text
 Local machine                                      Cloudflare Pages + Functions
 ┌──────────────────────────────────────┐          ┌──────────────────────────────┐
 │ Chrome sessions → moviesync recs     │          │ Static assets (same UI)      │
