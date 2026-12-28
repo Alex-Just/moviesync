@@ -269,6 +269,7 @@ const rangeInputs = RANGE_FILTERS.map((range) => ({
 let state = buildDefaultState();
 let meta = null;
 let currentPage = null;
+let currentSkipped = null;
 let activeRequest = 0;
 let searchTimer = 0;
 let lastTrigger = null;
@@ -293,6 +294,9 @@ let criteriaSaveTimer = 0;
 let pendingCriteria = null;
 let criteriaSaveFailed = false;
 let criteriaSaveInFlight = null;
+const skippedRecordCache = new Map();
+const pendingSkipDesired = new Map();
+const skipRequestChains = new Map();
 
 /* ---------- DOM helpers ---------- */
 
@@ -1539,7 +1543,7 @@ async function apiGet(path) {
   return payload;
 }
 
-async function apiSend(path, method, body) {
+async function apiSend(path, method, body, options = {}) {
   let response;
   try {
     const init = {
@@ -1552,6 +1556,7 @@ async function apiSend(path, method, body) {
       cache: "no-store",
     };
     if (body !== undefined) init.body = JSON.stringify(body);
+    if (options.keepalive) init.keepalive = true;
     response = await fetch(path, init);
   } catch {
     throw new Error(unreachableMessage());
@@ -1602,44 +1607,220 @@ function showToast(message, actionLabel, action) {
   toastTimer = window.setTimeout(hideToast, 6500);
 }
 
-/* ---------- Skip / unskip (local only) ---------- */
+/* ---------- Skip / unskip (optimistic) ---------- */
 
-async function refreshAfterSkipChange() {
-  try {
-    await loadMeta();
-  } catch {
-    // Keep prior meta data; the list request below still reflects the change.
-  }
-  if (state.view === "skipped") await loadSkipped();
-  else if (state.view === "profile") await loadProfile();
-  else await loadRecommendations();
+async function waitForSkipSaves() {
+  if (skipRequestChains.size === 0) return;
+  await Promise.all([...skipRequestChains.values()]);
 }
 
-async function skipTitle(titleId, titleText) {
-  try {
-    await apiSend(`/api/titles/${encodeURIComponent(titleId)}/skip`, "POST");
-    if (els.detailDialog.open) els.detailDialog.close();
-    const label = titleText ? `“${titleText}”` : "Title";
-    const skippedMessage = hostedMode
-      ? `${label} skipped — hidden from your picks`
-      : `${label} skipped — hidden locally from picks`;
-    showToast(skippedMessage, "Undo", () => unskipTitle(titleId, titleText));
-    await refreshAfterSkipChange();
-  } catch (error) {
-    showToast(errorMessage(error));
+function updateMetaAfterSkipDelta(skippedDelta) {
+  const currentSkippedCount =
+    meta && typeof meta.skippedCount === "number" ? meta.skippedCount : 0;
+  const nextSkipped = Math.max(0, currentSkippedCount + skippedDelta);
+  if (meta) {
+    meta.skippedCount = nextSkipped;
+    const currentTotal =
+      typeof meta.totalRecommendations === "number"
+        ? meta.totalRecommendations
+        : 0;
+    meta.totalRecommendations = Math.max(0, currentTotal - skippedDelta);
+    els.statPicks.textContent = fmtNumber(meta.totalRecommendations);
+  }
+  setSkippedBadge(nextSkipped);
+}
+
+function renderSkipView() {
+  if (state.view === "skipped" && currentSkipped) {
+    renderSkipped(currentSkipped);
+  } else if (state.view === "picks" && currentPage) {
+    renderResults(currentPage);
   }
 }
 
-async function unskipTitle(titleId, titleText) {
-  try {
-    await apiSend(`/api/titles/${encodeURIComponent(titleId)}/skip`, "DELETE");
-    if (els.detailDialog.open) els.detailDialog.close();
-    const label = titleText ? `“${titleText}”` : "Title";
-    showToast(`${label} restored to picks`);
-    await refreshAfterSkipChange();
-  } catch (error) {
-    showToast(errorMessage(error));
+function applySkipOptimistic(titleId, rec) {
+  let cachedPick = null;
+  if (currentPage) {
+    const index = currentPage.items.findIndex(
+      (item) => item.title.id === titleId,
+    );
+    if (index !== -1) {
+      const [removed] = currentPage.items.splice(index, 1);
+      currentPage.total = Math.max(0, currentPage.total - 1);
+      cachedPick = {
+        rec: removed,
+        index,
+        criteria: currentCriteriaString(),
+      };
+    }
   }
+  const existingCache = skippedRecordCache.get(titleId);
+  const storedRec = cachedPick?.rec ?? rec ?? existingCache?.rec ?? null;
+  if (storedRec) {
+    skippedRecordCache.set(titleId, {
+      rec: storedRec,
+      index:
+        cachedPick?.index ??
+        existingCache?.index ??
+        currentPage?.items.length ??
+        0,
+      criteria:
+        cachedPick?.criteria ??
+        existingCache?.criteria ??
+        currentCriteriaString(),
+    });
+  }
+  updateMetaAfterSkipDelta(1);
+  renderSkipView();
+  return { cachedPick, rec: storedRec };
+}
+
+function revertSkipOptimistic(titleId, previous) {
+  const cachedPick = previous.cachedPick;
+  if (
+    cachedPick &&
+    currentPage &&
+    cachedPick.criteria === currentCriteriaString() &&
+    !currentPage.items.some((item) => item.title.id === titleId)
+  ) {
+    const index = Math.min(cachedPick.index, currentPage.items.length);
+    currentPage.items.splice(index, 0, cachedPick.rec);
+    currentPage.total += 1;
+  }
+  updateMetaAfterSkipDelta(-1);
+  skippedRecordCache.delete(titleId);
+  renderSkipView();
+}
+
+function applyUnskipOptimistic(titleId, rec) {
+  const cached = skippedRecordCache.get(titleId) ?? null;
+  let recData = rec ?? cached?.rec ?? null;
+  let removedSkipped = null;
+  if (currentSkipped) {
+    const index = currentSkipped.items.findIndex(
+      (item) => item.title.id === titleId,
+    );
+    if (index !== -1) {
+      const [removed] = currentSkipped.items.splice(index, 1);
+      currentSkipped.total = Math.max(0, currentSkipped.total - 1);
+      removedSkipped = { rec: removed, index };
+      recData = recData ?? removed;
+    }
+  }
+  let insertedPick = null;
+  if (state.view === "picks" && currentPage && recData) {
+    if (!currentPage.items.some((item) => item.title.id === titleId)) {
+      const sameCriteria = cached?.criteria === currentCriteriaString();
+      const index = sameCriteria
+        ? Math.min(cached.index, currentPage.items.length)
+        : currentPage.items.length;
+      currentPage.items.splice(index, 0, recData);
+      currentPage.total += 1;
+      insertedPick = { criteria: currentCriteriaString() };
+    }
+  }
+  updateMetaAfterSkipDelta(-1);
+  renderSkipView();
+  return { rec: recData, removedSkipped, insertedPick, cached };
+}
+
+function revertUnskipOptimistic(titleId, previous) {
+  if (previous.insertedPick && currentPage) {
+    const index = currentPage.items.findIndex(
+      (item) => item.title.id === titleId,
+    );
+    if (index !== -1) {
+      currentPage.items.splice(index, 1);
+      currentPage.total = Math.max(0, currentPage.total - 1);
+    }
+  }
+  if (previous.removedSkipped && currentSkipped) {
+    if (!currentSkipped.items.some((item) => item.title.id === titleId)) {
+      const index = Math.min(
+        previous.removedSkipped.index,
+        currentSkipped.items.length,
+      );
+      currentSkipped.items.splice(index, 0, previous.removedSkipped.rec);
+      currentSkipped.total += 1;
+    }
+  }
+  if (previous.cached) {
+    skippedRecordCache.set(titleId, previous.cached);
+  } else if (previous.rec) {
+    skippedRecordCache.set(titleId, {
+      rec: previous.rec,
+      index: previous.removedSkipped?.index ?? 0,
+      criteria: currentCriteriaString(),
+    });
+  }
+  updateMetaAfterSkipDelta(1);
+  renderSkipView();
+}
+
+function enqueueSkipSave(titleId, skipped) {
+  const previous = skipRequestChains.get(titleId) ?? Promise.resolve();
+  const attempt = () =>
+    apiSend(
+      `/api/titles/${encodeURIComponent(titleId)}/skip`,
+      skipped ? "POST" : "DELETE",
+      undefined,
+      { keepalive: true },
+    );
+  const settled = previous.then(attempt, attempt).then(
+    () => ({ ok: true }),
+    (error) => ({ ok: false, error }),
+  );
+  const chain = settled.then(() => undefined);
+  skipRequestChains.set(titleId, chain);
+  void chain.finally(() => {
+    if (skipRequestChains.get(titleId) === chain) {
+      skipRequestChains.delete(titleId);
+    }
+  });
+  return settled;
+}
+
+function queueSkipChange(titleId, skipped, handlers) {
+  pendingSkipDesired.set(titleId, skipped);
+  const generation = hostedAuthGeneration;
+  void (async () => {
+    const result = await enqueueSkipSave(titleId, skipped);
+    if (generation !== hostedAuthGeneration) return;
+    if (pendingSkipDesired.get(titleId) !== skipped) return;
+    pendingSkipDesired.delete(titleId);
+    if (result.ok) {
+      handlers.onSuccess?.();
+      return;
+    }
+    handlers.revert();
+    showToast(errorMessage(result.error));
+  })();
+}
+
+function skipTitle(titleId, titleText, rec) {
+  const previous = applySkipOptimistic(titleId, rec);
+  if (els.detailDialog.open) els.detailDialog.close();
+  const label = titleText ? `“${titleText}”` : "Title";
+  const skippedMessage = hostedMode
+    ? `${label} skipped — hidden from your picks`
+    : `${label} skipped — hidden locally from picks`;
+  showToast(skippedMessage, "Undo", () =>
+    unskipTitle(titleId, titleText, previous.rec),
+  );
+  queueSkipChange(titleId, true, {
+    revert: () => revertSkipOptimistic(titleId, previous),
+  });
+}
+
+function unskipTitle(titleId, titleText, rec) {
+  const previous = applyUnskipOptimistic(titleId, rec);
+  if (els.detailDialog.open) els.detailDialog.close();
+  const label = titleText ? `“${titleText}”` : "Title";
+  showToast(`${label} restored to picks`);
+  queueSkipChange(titleId, false, {
+    revert: () => revertUnskipOptimistic(titleId, previous),
+    onSuccess: () => skippedRecordCache.delete(titleId),
+  });
 }
 
 /* ---------- Controls ---------- */
@@ -1906,6 +2087,8 @@ function goToPage(page) {
 
 async function loadMeta() {
   const generation = hostedAuthGeneration;
+  await waitForSkipSaves();
+  if (generation !== hostedAuthGeneration) return;
   const nextMeta = await apiGet("/api/meta");
   if (generation !== hostedAuthGeneration) return;
   meta = nextMeta;
@@ -2179,8 +2362,8 @@ function renderCard(rec, options = {}) {
             events: {
               click: (event) => {
                 event.stopPropagation();
-                if (skipped) unskipTitle(title.id, title.title);
-                else skipTitle(title.id, title.title);
+                if (skipped) unskipTitle(title.id, title.title, rec);
+                else skipTitle(title.id, title.title, rec);
               },
             },
           }),
@@ -2366,6 +2549,10 @@ async function loadRecommendations() {
   }
   const generation = hostedAuthGeneration;
   try {
+    await waitForSkipSaves();
+    if (requestId !== activeRequest || generation !== hostedAuthGeneration) {
+      return;
+    }
     const data = await apiGet(
       `/api/recommendations?${apiParamsFromState().toString()}`,
     );
@@ -2728,8 +2915,8 @@ function renderDetail(detail) {
         },
         events: {
           click: () => {
-            if (skipped) unskipTitle(title.id, title.title);
-            else skipTitle(title.id, title.title);
+            if (skipped) unskipTitle(title.id, title.title, rec);
+            else skipTitle(title.id, title.title, rec);
           },
         },
       }),
@@ -3173,11 +3360,18 @@ async function loadSkipped() {
   els.skippedError.hidden = true;
   els.skippedCards.setAttribute("aria-busy", "true");
   try {
+    await waitForSkipSaves();
+    if (state.view !== "skipped" || generation !== hostedAuthGeneration) {
+      return;
+    }
     const data = await apiGet("/api/skipped");
     if (state.view !== "skipped" || generation !== hostedAuthGeneration) {
       return;
     }
-    renderSkipped(data);
+    const items = Array.isArray(data.items) ? data.items : [];
+    const total = typeof data.total === "number" ? data.total : items.length;
+    currentSkipped = { total, items };
+    renderSkipped(currentSkipped);
   } catch (error) {
     if (state.view !== "skipped" || generation !== hostedAuthGeneration) {
       return;
@@ -3645,7 +3839,10 @@ function showSignedOutView(message) {
   currentUser = null;
   currentAccount = null;
   currentPage = null;
+  currentSkipped = null;
   meta = null;
+  skippedRecordCache.clear();
+  pendingSkipDesired.clear();
   criteriaDirty = false;
   pendingCriteria = null;
   window.clearTimeout(criteriaSaveTimer);
