@@ -15,7 +15,7 @@ Films sync across Letterboxd, Kinopoisk, Criticker, IMDb, MovieLens and MyShows.
 
 It is deliberately additive. **Existing ratings are never changed, overwritten, or deleted**, even when two sites disagree. Rating edits and deletions are not propagated. Titles without a rating (watched-only, watchlist) are ignored completely.
 
-It also includes a local recommendations web app (`moviesync recs refresh` + `moviesync recs serve`) that ranks unwatched film and TV picks from the same six profiles.
+It also includes a local recommendations web app (`moviesync recs refresh` + `moviesync recs serve`) that ranks unwatched film and TV picks from the same six profiles. Picks can be synced to a free hosted multi-user app at **<https://recs.alexjust.xyz>** (`moviesync recs push`) with per-account login, saved filters, skips, and profile.
 
 ## Requirements
 
@@ -71,8 +71,9 @@ The first `check` maps the Letterboxd library to IMDb IDs by visiting each film 
 | `moviesync sync [--yes] [--limit N] [--verbose]` | Shows the plan, asks `Apply N addition(s)? [y/N]`, then writes, verifies and reports. `--yes` skips the prompt. |
 | `moviesync recs refresh [--existing] [--verbose]` | Reads all six sites and rebuilds local recommendations in `~/.moviesync/recs.sqlite3`. Read-only against the sites. `--verbose` prints the JSON refresh report. |
 | `moviesync recs serve [--port N]` | Serves the local recommendations web app and JSON API on `127.0.0.1` (default port `4310`). Needs no Chrome session, `--existing`, or `config.json`. |
+| `moviesync recs push [--server URL] [--token TOKEN]` | Uploads a sanitized local recommendations snapshot to a hosted account (default `https://recs.alexjust.xyz`). Token can come from `--token` or `MOVIESYNC_RECS_TOKEN`; server can come from `--server` or `MOVIESYNC_RECS_SERVER`. Needs no Chrome session, `--existing`, or `config.json`. |
 
-Options: `--config <path>` (default `./config.json`), `--home <path>` (data directory, default `~/.moviesync`), `--existing` (use your already-open Chrome through the browse extension instead of the app's own Chrome profile), `--port <n>` (port for `recs serve`, default `4310`).
+Options: `--config <path>` (default `./config.json`), `--home <path>` (data directory, default `~/.moviesync`), `--existing` (use your already-open Chrome through the browse extension instead of the app's own Chrome profile), `--port <n>` (port for `recs serve`, default `4310`), `--server <url>` / `--token <token>` (for `recs push`).
 
 Exit codes: `0` success or cancelled, `1` error, incomplete/failed verification, or a failed `recs refresh` task, `2` usage error, `130` interrupted.
 
@@ -150,6 +151,7 @@ The same server exposes JSON endpoints for reading picks and managing local skip
 | `GET /api/profile` | Consolidated history profile: site counts/averages, kind counts, rating distribution, overall average, decades and kind+decade buckets. |
 | `GET /api/meta` | Counts (including `skippedCount`), kind/genre/year ranges, `decades` and `countries` counts, per-site coverage, last refresh time, and all task statuses. |
 | `GET /api/health` | `{ "ok": true }`. |
+| `GET /api/config` | Local server mode: `{ "hosted": false }` (used by the shared UI to keep local mode unchanged). |
 
 `GET /api/recommendations` query parameters (invalid values return `400`):
 
@@ -168,6 +170,101 @@ The server rejects requests whose `Host` header is not `127.0.0.1`, `localhost`,
 ### Failure handling
 
 Every ratings read, feed fetch, and lookup phase is recorded in `source_status` with `ok`, `last_attempt_at`, `last_success_at`, `item_count`, and `error`. A failed task leaves its previous ratings/source items/lookup cache in place while successful tasks are saved; recommendations are then recomputed from the best available data. The app's Profile tab lists all task statuses. `moviesync recs refresh` exits `1` if any task failed (with a summary of failures) and `0` only when every task succeeded.
+
+## Hosted web app (`recs.alexjust.xyz`)
+
+`https://recs.alexjust.xyz` serves the same Recs UI as a free multi-user web app running on Cloudflare Pages Functions + D1 with Clerk Hobby authentication. It is additive to the local app and remains local-first: scraping, scoring, Chrome sessions, and the complete rating library stay on each user's computer; the hosted app receives only a sanitized snapshot pushed by `moviesync recs push`.
+
+### Using it
+
+1. Sign in or create an account at `https://recs.alexjust.xyz` (Clerk Account Portal; account profile, password, and account deletion live there too).
+2. Run `moviesync recs refresh` locally as usual.
+3. Open **Profile → Sync from your computer**, read the disclosure, tick consent, and create a CLI token. Copy the one-time token/command displayed there.
+4. Run `MOVIESYNC_RECS_TOKEN=<token> moviesync recs push` (or pass `--token`), then reload the hosted app. Repeat refresh + push whenever you want fresh picks.
+
+- **What is uploaded:** current picks (including skipped picks), their title metadata, ratings attached to those picks, profile aggregates, refresh task statuses, saved skips, and filter criteria. Site logins, cookies, passwords, config handles, raw reviews/diaries, and raw exports are never uploaded. Snapshot limits are 2,000 recommendations, 12,000 ratings, and 5,000 skips; `recs push` fails locally before upload if the snapshot is larger. Uploads are batched (100 picks / 500 ratings / 500 skips) and committed atomically: a failed or incomplete push leaves the previous active snapshot untouched, and partial staged uploads are discarded by the next sync.
+- **Account data:** picks, saved filters, skips, and profile are per account. Filter criteria are persisted server-side (debounced on change, flushed when leaving the page) and restored on any device; explicit URL criteria still win without overwriting stored criteria until you edit a control, and **Reset filters** clears the saved criteria. Up to 20 CLI tokens can exist per account; only a token's prefix, label, and timestamps are shown later. Tokens are stored hashed (SHA-256) and can be revoked at any time.
+- **Skips:** local `skipped_titles` are imported only on the **first** sync. After that, hosted skips are managed in the web app and later pushes never overwrite or re-import local skips; local skips created after linking stay local. Hosted skips survive refreshes and hide titles from picks, filters, and meta counts.
+- **Privacy and deletion:** the first token creation requires explicit consent to the in-app disclosure; consent time/version is recorded with the account. **Delete synced data** removes picks, profile, skips, tokens, saved filters, and the consent record from the hosted database (the Clerk identity remains separate; the local database is untouched and remains the full export). Deleting the Clerk account triggers the signed `user.deleted` webhook, which wipes the same hosted rows. The local `recs serve` app is unchanged: loopback-only, browser `localStorage` criteria, local skips, and its stricter self-only CSP. Hosted mode loads ClerkJS from the Clerk Frontend API, sends short-lived Clerk session tokens as `Authorization: Bearer` headers, and uses a Clerk-aware CSP in `src/recs/web/_headers`.
+
+### Hosted API
+
+The hosted Function (`functions/api/[[path]].ts` → `src/hosted/app.ts`) mirrors the local recommendation/title/skipped/profile/meta/skip endpoints and adds account and sync endpoints. All data endpoints are scoped to the authenticated account and return JSON with `cache-control: no-store` and the hosted security headers.
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/config` | public | `{ hosted, accountsUrl, clerkFrontendApi, clerkPublishableKey }`. |
+| `GET /api/health` | public | `{ "ok": true }`. |
+| `POST /api/webhooks/clerk` | Clerk signature | Verifies `user.deleted` (and ignores other events with `200`) and wipes the deleted user's hosted rows. |
+| `GET /api/me` | Clerk Bearer | `{ user, criteria, hasSnapshot, lastSyncAt, syncConsentAt }`. |
+| `PUT /api/me/criteria` | Clerk Bearer + same-origin JSON | Validates and stores canonical filter criteria (`≤ 4096` characters); returns `{ criteria }`. |
+| `GET /api/me/tokens` | Clerk Bearer | Lists `{ tokens }` metadata (id, label, prefix, createdAt, lastUsedAt); never returns hashes or plaintext. |
+| `POST /api/me/tokens` | Clerk Bearer + same-origin JSON | Creates a token; first token requires `{ consent: true, consentVersion: 1 }`; returns `{ token, item }` with plaintext shown only once. Limit 20; 409 when full. |
+| `DELETE /api/me/tokens/:id` | Clerk Bearer + same-origin JSON | Revokes one of your tokens (`404` if unknown/not yours). |
+| `DELETE /api/me/data` | Clerk Bearer + same-origin JSON | Deletes all synced data for your account; returns `{ deleted: true }`. |
+| `GET /api/recommendations`, `GET /api/titles/:id`, `GET /api/skipped`, `GET /api/profile`, `GET /api/meta` | Clerk Bearer | Same query parameters/shapes as local, scoped to your active snapshot; empty states are returned if you have no snapshot. |
+| `POST` / `DELETE /api/titles/:id/skip` | Clerk Bearer + same-origin JSON | Account-scoped skip/unskip; same response shapes as local. |
+| `POST /api/sync/start` | Sync token Bearer | Validates a snapshot manifest (`schemaVersion: 1`) and starts a staged upload; returns `{ uploadId, limits }`. |
+| `POST /api/sync/:uploadId/batches` | Sync token Bearer | Stages `{ kind: "recommendations" \| "ratings" \| "skips", items }` batches; idempotent; returns `{ ok, kind, count }`. |
+| `POST /api/sync/:uploadId/commit` | Sync token Bearer | Verifies counts/completeness, imports skips only on first sync, atomically switches the active snapshot, cleans old rows; returns `{ ok, syncedAt, counts }`. |
+
+Same-origin cookie-route mutations require `Content-Type: application/json`, matching `Origin`, and `Sec-Fetch-Site` `same-origin`/`none` (`415`/`403` otherwise). Sync token routes require JSON but no Origin. Invalid/missing auth returns `401` (`WWW-Authenticate: Bearer` for sync routes). Standard errors are `{ "error": "..." }`.
+
+### Deploying for free (`recs.alexjust.xyz`)
+
+The hosting path is Cloudflare Pages Functions + D1 + Clerk Hobby at $0. Namecheap keeps the domain and MX records; only CNAME records are added — no nameserver move. `wrangler.toml` is already configured for the production `moviesync-recs` D1 database (`database_id` is an identifier, not a secret); forks should create their own database and replace it. Never commit `.dev.vars`, real keys, or tokens.
+
+1. **Cloudflare project and database.** Install, authenticate, and create the D1 database:
+
+   ```bash
+   npm install
+   npx wrangler login   # or set CLOUDFLARE_API_TOKEN
+   npx wrangler d1 create moviesync-recs
+   ```
+
+   If you created a new database, paste the returned `database_id` into `wrangler.toml`. Then migrate and deploy (the Pages project creation is one-time; skip it if the project already exists):
+
+   ```bash
+   npx wrangler d1 migrations apply moviesync-recs --remote
+   npx wrangler pages project create moviesync-recs --production-branch main
+   npm run hosted:deploy
+   ```
+
+2. **Clerk production instance.** Create a Clerk application/production instance with primary domain `recs.alexjust.xyz` (Account Portal: `https://accounts.recs.alexjust.xyz`, Frontend API: `https://clerk.recs.alexjust.xyz`). These values are already in `wrangler.toml`; adjust them there if you choose a different domain. Set production secrets on the Pages project:
+
+   ```bash
+   npx wrangler pages secret put CLERK_PUBLISHABLE_KEY --project-name moviesync-recs
+   ```
+
+   ```bash
+   npx wrangler pages secret put CLERK_SECRET_KEY --project-name moviesync-recs
+   ```
+
+   ```bash
+   npx wrangler pages secret put CLERK_JWT_KEY --project-name moviesync-recs
+   ```
+
+   ```bash
+   npx wrangler pages secret put CLERK_WEBHOOK_SIGNING_SECRET --project-name moviesync-recs
+   ```
+
+   (`CLERK_JWT_KEY` is the PEM public key for networkless session verification; paste the full PEM.) In Clerk **Domains**, add the CNAME records shown for your instance at Namecheap **Advanced DNS**. For primary domain `recs.alexjust.xyz` they are typically:
+
+   - `clerk.recs` → `frontend-api.clerk.services`
+   - `accounts.recs` → `accounts.clerk.services`
+   - `clkmail.recs`, `clk._domainkey.recs`, `clk2._domainkey.recs` → the instance-specific targets Clerk displays (they include your Clerk mail token).
+
+   Do not edit existing apex/MX records.
+
+3. **Pages custom domain + Namecheap CNAME for the app.** In Cloudflare Pages → `moviesync-recs` → **Custom domains**, add `recs.alexjust.xyz` first (so the hostname is assigned to the project). Then at Namecheap **Advanced DNS**, add `CNAME` host `recs` → `moviesync-recs.pages.dev` (adjust if Cloudflare shows a different pages.dev target). Keep Namecheap nameservers and email records.
+
+4. **Clerk webhook cleanup.** In Clerk → Webhooks, add endpoint `https://recs.alexjust.xyz/api/webhooks/clerk`, subscribe to `user.deleted`, copy the signing secret into `CLERK_WEBHOOK_SIGNING_SECRET` (`npx wrangler pages secret put CLERK_WEBHOOK_SIGNING_SECRET --project-name moviesync-recs`), and redeploy with `npm run hosted:deploy`.
+
+5. **Smoke test.** `curl -s https://recs.alexjust.xyz/api/config` returns hosted config; `curl -sI https://recs.alexjust.xyz/` shows the hosted CSP. Sign in at `https://recs.alexjust.xyz`, open Profile, accept consent, create a token, run `MOVIESYNC_RECS_TOKEN=<token> moviesync recs push`, verify picks/filters/skips/profile, revoke a token, and exercise Delete synced data (and Clerk account deletion cleanup).
+
+6. **Other domains/dev.** Copy `.dev.vars.example` to `.dev.vars` for local `npm run hosted:dev`; update `CLERK_FRONTEND_API` in `wrangler.toml`, the CSP host in `src/recs/web/_headers`, and `HOSTED_CSP`/headers in `src/hosted/http.ts` if using a different Clerk Frontend API hostname. Re-run the `_headers` consistency test.
+
+Free-tier envelopes (as of late 2026): Cloudflare Pages Functions 100,000 requests/day and 10 ms CPU/request, D1 5M row reads + 100k row writes/day and 500 MB per database, static assets unlimited; Clerk Hobby 50,000 monthly retained users with no card. Static asset requests do not invoke the Function.
 
 ## Configuration
 
@@ -304,7 +401,7 @@ npm test            # node --test (unit, planner, parser, executor, CLI tests; n
 npm run typecheck   # tsc --noEmit on native TypeScript
 ```
 
-Native TypeScript (`.ts` run directly by Node 26; no enums/namespaces/parameter properties). Runtime dependency: `playwright-core`; SQLite uses built-in `node:sqlite`; no API keys required.
+Native TypeScript (`.ts` run directly by Node 26; no enums/namespaces/parameter properties). Runtime dependencies: `playwright-core`, `hono`, and `@clerk/backend`; SQLite uses built-in `node:sqlite`; Wrangler is a dev dependency for hosted deployment. Hosted tests use an in-memory D1 adapter and fake auth, so `npm test` needs no Cloudflare/Clerk credentials or browser.
 
 ## License
 

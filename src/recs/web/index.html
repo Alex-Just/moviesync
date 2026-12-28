@@ -31,19 +31,36 @@
         </div>
       </div>
 
-      <nav class="tabs" aria-label="Views">
+      <nav class="tabs" id="nav-tabs" aria-label="Views">
         <button class="tab is-active" id="tab-picks" data-view="picks" type="button" aria-current="page">Picks</button>
         <button class="tab" id="tab-skipped" data-view="skipped" type="button">Skipped <span id="tab-skipped-count" class="tab-count" hidden>0</span></button>
         <button class="tab" id="tab-profile" data-view="profile" type="button">Profile</button>
       </nav>
 
-      <div class="topbar-meta">
+      <div class="topbar-meta" id="topbar-meta">
+        <div id="account-bar" class="account-bar" hidden>
+          <span id="account-name" class="account-name"></span>
+          <a id="account-link" class="account-link" href="#" target="_blank" rel="noopener noreferrer">Account</a>
+          <button id="sign-out-button" class="account-button" type="button">Sign out</button>
+        </div>
         <span id="refresh-stamp" class="refresh-stamp">Loading…</span>
         <button id="reload-button" class="icon-button" type="button" title="Reload data from disk" aria-label="Reload data from disk">↻</button>
       </div>
     </header>
 
     <main id="main-content" tabindex="-1">
+      <section id="signed-out-view" class="view signed-out-view" aria-labelledby="signed-out-title" hidden>
+        <div class="signed-out-card">
+          <p class="eyebrow">Hosted recommendations</p>
+          <h1 id="signed-out-title">Sign in to your recommendations</h1>
+          <p id="signed-out-message">Your picks, saved filters, skips, and profile are tied to your account. Sign in or create an account to continue.</p>
+          <div class="signed-out-actions">
+            <a id="sign-in-link" class="btn btn-primary" href="#">Sign in</a>
+            <a id="sign-up-link" class="btn" href="#">Create account</a>
+          </div>
+        </div>
+      </section>
+
       <section id="view-picks" class="view" aria-labelledby="picks-title">
         <div class="hero">
           <div class="hero-copy">
@@ -57,6 +74,17 @@
             <div><dt>Last refresh</dt><dd id="stat-refreshed">—</dd></div>
           </dl>
         </div>
+
+        <section id="hosted-onboarding" class="hosted-onboarding" aria-labelledby="onboarding-title" hidden>
+          <h2 id="onboarding-title">Sync your ratings from your computer</h2>
+          <p>Moviesync reads your ratings from your own browser and uploads a sanitized snapshot of your picks and profile to this account. Your site logins, cookies, and raw exports never leave your computer.</p>
+          <ol class="onboarding-steps">
+            <li>In Terminal, refresh your recommendations: <code>moviesync recs refresh</code></li>
+            <li>Open <strong>Profile → Sync from your computer</strong> and create a sync token.</li>
+            <li>Run <code>MOVIESYNC_RECS_TOKEN=… moviesync recs push</code>, then reload this page.</li>
+          </ol>
+          <button type="button" id="onboarding-profile-button" class="btn btn-primary">Open Sync settings</button>
+        </section>
 
         <form id="filters" class="filters" aria-label="Recommendation filters" autocomplete="off">
           <div class="filters-primary">
@@ -295,9 +323,9 @@
       <section id="view-skipped" class="view" aria-labelledby="skipped-title" hidden>
         <div class="hero hero-compact">
           <div class="hero-copy">
-            <p class="eyebrow">Hidden locally</p>
+            <p class="eyebrow" id="skipped-eyebrow">Hidden locally</p>
             <h1 id="skipped-title">Skipped titles</h1>
-            <p class="hero-sub">Titles you skip are hidden from every Picks view on this device only. Your ratings on the six sites are untouched — restore a title to bring it back.</p>
+            <p class="hero-sub" id="skipped-hero-copy">Titles you skip are hidden from every Picks view on this device only. Your ratings on the six sites are untouched — restore a title to bring it back.</p>
           </div>
         </div>
         <div class="results-bar">
@@ -311,7 +339,7 @@
         <div id="skipped-empty" class="empty-state" hidden>
           <div class="empty-icon" aria-hidden="true">◌</div>
           <h2>Nothing skipped</h2>
-          <p>Use Skip on a card or in a title's detail dialog to hide it from every Picks view on this device. Your ratings stay untouched.</p>
+          <p id="skipped-empty-copy">Use Skip on a card or in a title's detail dialog to hide it from every Picks view on this device. Your ratings stay untouched.</p>
           <div class="empty-actions">
             <button type="button" id="skipped-back-button" class="btn btn-primary">Back to picks</button>
           </div>
@@ -326,6 +354,41 @@
             <p class="hero-sub">A snapshot of your consolidated ratings, the history affinity used when ranking picks, and the health of each data source.</p>
           </div>
         </div>
+        <section id="hosted-sync-section" class="sync-panel" aria-labelledby="sync-panel-title" hidden>
+          <h2 id="sync-panel-title">Sync from your computer</h2>
+          <p class="sync-disclosure">Syncing uploads your picks, title metadata for those picks, ratings attached to them, profile averages, skips, and saved filter criteria to this account so the app can show them on any device. Site logins, cookies, passwords, config handles, and raw exports never leave your computer.</p>
+          <p class="sync-disclosure">Local skips are imported on your first sync; after that, skips are managed here. You can delete all synced data at any time — your local Moviesync database remains your full export.</p>
+          <p id="sync-status" class="sync-status">No snapshot synced yet.</p>
+          <form id="token-form" class="token-form" autocomplete="off">
+            <div class="field">
+              <label for="token-label">Token label</label>
+              <input id="token-label" name="token-label" type="text" maxlength="60" placeholder="My laptop">
+            </div>
+            <label id="sync-consent-row" class="consent-row">
+              <input id="sync-consent" type="checkbox">
+              <span>I understand what is uploaded and agree to sync my ratings and preferences to this account.</span>
+            </label>
+            <button id="create-token-button" type="submit" class="btn btn-primary">Create sync token</button>
+            <p id="sync-token-error" class="banner banner-error" role="alert" hidden></p>
+          </form>
+          <div id="token-reveal" class="token-reveal" role="status" aria-live="polite" hidden>
+            <p class="token-reveal-warning">Copy this token now — it won't be shown again.</p>
+            <code id="token-reveal-value" class="token-value"></code>
+            <div class="token-command-row">
+              <code id="token-command" class="token-command"></code>
+              <button id="copy-token-command" type="button" class="btn">Copy command</button>
+            </div>
+            <button id="dismiss-token-reveal" type="button" class="btn">Dismiss</button>
+          </div>
+          <h3 class="sync-subtitle">CLI tokens</h3>
+          <div id="token-list" class="token-list"></div>
+          <div class="danger-zone">
+            <h3 class="sync-subtitle">Delete synced data</h3>
+            <p>Removes your synced picks, profile data, skips, tokens, and saved filters from this account. Your Clerk account stays, and your local database is untouched.</p>
+            <button id="delete-data-button" type="button" class="btn btn-danger">Delete synced data</button>
+          </div>
+        </section>
+
         <div id="profile-error" class="banner banner-error" role="alert" hidden>
           <span id="profile-error-text"></span>
           <button type="button" id="profile-retry-button" class="banner-action">Retry</button>
@@ -362,9 +425,9 @@
     </main>
 
     <footer class="footer">
-      <span>Local-only server on 127.0.0.1</span>
+      <span id="footer-scope">Local-only server on 127.0.0.1</span>
       <span class="footer-sep" aria-hidden="true">·</span>
-      <span>Generated from your six site profiles, read-only</span>
+      <span id="footer-note">Generated from your six site profiles, read-only</span>
     </footer>
   </div>
 
@@ -377,6 +440,15 @@
     <div class="detail-frame">
       <button id="detail-close" class="detail-close" type="button" aria-label="Close details">×</button>
       <div id="detail-body" class="detail-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="delete-data-dialog" class="confirm-dialog" aria-labelledby="delete-data-title">
+    <h2 id="delete-data-title">Delete synced data?</h2>
+    <p>This removes your synced picks, profile data, skips, tokens, and saved filters from this account. Your local Moviesync database is untouched, and you can sync again later with a new token.</p>
+    <div class="confirm-actions">
+      <button id="cancel-delete-data-button" type="button" class="btn">Cancel</button>
+      <button id="confirm-delete-data-button" type="button" class="btn btn-danger">Delete synced data</button>
     </div>
   </dialog>
 </body>

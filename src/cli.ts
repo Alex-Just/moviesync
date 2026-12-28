@@ -14,6 +14,7 @@ import {
 import { loadConfig, resolvePaths } from "./config.ts";
 import { InterruptedError, UsageError } from "./errors.ts";
 import { RecsStore } from "./recs/db.ts";
+import { DEFAULT_RECS_SERVER, runRecsPush } from "./recs/push.ts";
 import { runRecsRefresh } from "./recs/refresh.ts";
 import { startRecsServer, type RecsServerHandle } from "./recs/server.ts";
 import type { Site } from "./scales.ts";
@@ -27,12 +28,14 @@ import { StateStore } from "./state.ts";
 import type { SiteAdapter } from "./types.ts";
 
 export type CliCommand = "check" | "sync" | "login" | "recs";
-export type RecsAction = "refresh" | "serve";
+export type RecsAction = "refresh" | "serve" | "push";
 
 export interface CliArgs {
   command: CliCommand | null;
   recsAction?: RecsAction;
   port?: number;
+  server?: string;
+  token?: string;
   yes: boolean;
   limit?: number;
   verbose: boolean;
@@ -43,7 +46,7 @@ export interface CliArgs {
 }
 
 const COMMANDS = new Set(["check", "sync", "login", "recs"]);
-const RECS_ACTIONS = new Set(["refresh", "serve"]);
+const RECS_ACTIONS = new Set(["refresh", "serve", "push"]);
 
 export function usage(): string {
   return `Moviesync — fill missing film and TV ratings across Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens and MyShows.
@@ -54,10 +57,13 @@ Usage:
   moviesync sync [options]        Preview, confirm, then add missing ratings
   moviesync recs refresh [options]  Read all six sites and rebuild local recommendations
   moviesync recs serve [options]    Serve the local recommendations web app + JSON API (no Chrome needed)
+  moviesync recs push [options]     Upload local recommendations to a hosted account
 
 Recommendations:
   recs refresh writes ratings, feed snapshots and ranked picks to ~/.moviesync/recs.sqlite3.
   recs serve listens only on 127.0.0.1 (default http://127.0.0.1:4310/).
+  recs push uploads a sanitized snapshot using MOVIESYNC_RECS_TOKEN (or --token) to
+    https://recs.alexjust.xyz (override with --server or MOVIESYNC_RECS_SERVER).
 
 Options:
   --yes               Apply sync without asking for confirmation
@@ -67,6 +73,8 @@ Options:
   --home <path>       Data directory (default: ~/.moviesync)
   --existing          Use your already-open Chrome via the browse extension (no separate login; check, sync and recs refresh)
   --port <n>          Port for recs serve (default: 4310)
+  --server <url>      Hosted recs server for recs push (default: https://recs.alexjust.xyz)
+  --token <token>     Sync token for recs push (or set MOVIESYNC_RECS_TOKEN)
   -h, --help          Show this help`;
 }
 
@@ -79,6 +87,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     home?: string;
     existing?: boolean;
     port?: string;
+    server?: string;
+    token?: string;
     help?: boolean;
   };
   let positionals: string[];
@@ -94,6 +104,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
         home: { type: "string" },
         existing: { type: "boolean", default: false },
         port: { type: "string" },
+        server: { type: "string" },
+        token: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -122,7 +134,9 @@ export function parseCliArgs(argv: string[]): CliArgs {
       const rawAction = positionals[1];
       if (rawAction === undefined) {
         if (!help) {
-          throw new UsageError("A recs action is required: refresh or serve");
+          throw new UsageError(
+            "A recs action is required: refresh, serve or push",
+          );
         }
       } else if (!RECS_ACTIONS.has(rawAction)) {
         throw new UsageError(`Unknown recs action: ${rawAction}`);
@@ -160,6 +174,19 @@ export function parseCliArgs(argv: string[]): CliArgs {
     }
   }
 
+  if (values.server !== undefined && values.server.trim() === "") {
+    throw new UsageError("--server must not be empty");
+  }
+  if (values.token !== undefined && values.token.trim() === "") {
+    throw new UsageError("--token must not be empty");
+  }
+  if (
+    (values.server !== undefined || values.token !== undefined) &&
+    !(command === "recs" && recsAction === "push")
+  ) {
+    throw new UsageError("--server and --token are only valid with recs push");
+  }
+
   if (command === "recs") {
     if (recsAction === "serve") {
       if (
@@ -177,6 +204,19 @@ export function parseCliArgs(argv: string[]): CliArgs {
       if (yes || limit !== undefined || port !== undefined) {
         throw new UsageError(
           "--yes, --limit and --port are not valid with recs refresh",
+        );
+      }
+    } else if (recsAction === "push") {
+      if (
+        yes ||
+        limit !== undefined ||
+        verbose ||
+        values.existing === true ||
+        values.config !== undefined ||
+        port !== undefined
+      ) {
+        throw new UsageError(
+          "--yes, --limit, --verbose, --existing, --config and --port are not valid with recs push",
         );
       }
     } else if (port !== undefined) {
@@ -207,6 +247,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
   };
   if (recsAction !== undefined) args.recsAction = recsAction;
   if (port !== undefined) args.port = port;
+  if (values.server !== undefined) args.server = values.server;
+  if (values.token !== undefined) args.token = values.token;
   if (limit !== undefined) args.limit = limit;
   if (values.config !== undefined) args.config = values.config;
   if (values.home !== undefined) args.home = values.home;
@@ -275,6 +317,40 @@ export async function main(
     try {
       return await runRecsServe(args.port ?? 4310, args.home);
     } catch (error) {
+      console.error(
+        `Error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
+  }
+  if (args.command === "recs" && args.recsAction === "push") {
+    try {
+      const token = (
+        args.token ??
+        process.env.MOVIESYNC_RECS_TOKEN ??
+        ""
+      ).trim();
+      if (token === "") {
+        throw new UsageError(
+          "--token or MOVIESYNC_RECS_TOKEN is required for recs push",
+        );
+      }
+      const envServer = process.env.MOVIESYNC_RECS_SERVER?.trim();
+      const server =
+        args.server ?? (envServer ? envServer : DEFAULT_RECS_SERVER);
+      const paths = resolvePaths({ home: args.home });
+      await runRecsPush({
+        dbPath: paths.recsDbPath,
+        server,
+        token,
+        write: (line) => console.log(line),
+      });
+      return 0;
+    } catch (error) {
+      if (error instanceof UsageError) {
+        console.error(`Error: ${error.message}\n\n${usage()}`);
+        return 2;
+      }
       console.error(
         `Error: ${error instanceof Error ? error.message : String(error)}`,
       );

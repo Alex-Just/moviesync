@@ -58,6 +58,23 @@ test("parseCliArgs parses recs refresh and serve with their options", () => {
   assert.equal(actionHelp.recsAction, "serve");
   assert.equal(actionHelp.help, true);
   assert.equal(parseCliArgs(["recs", "refresh", "-h"]).recsAction, "refresh");
+
+  const push = parseCliArgs([
+    "recs",
+    "push",
+    "--server",
+    "https://example.test",
+    "--token",
+    "msr_x",
+  ]);
+  assert.equal(push.command, "recs");
+  assert.equal(push.recsAction, "push");
+  assert.equal(push.server, "https://example.test");
+  assert.equal(push.token, "msr_x");
+  assert.equal(push.home, undefined);
+  const pushHelp = parseCliArgs(["recs", "push", "-h"]);
+  assert.equal(pushHelp.recsAction, "push");
+  assert.equal(pushHelp.help, true);
 });
 
 test("parseCliArgs rejects invalid recs combinations and ports", () => {
@@ -79,6 +96,15 @@ test("parseCliArgs rejects invalid recs combinations and ports", () => {
     ["recs", "serve", "--port", "abc"],
     ["recs", "serve", "--port", "-1"],
     ["recs", "serve", "--port", "4310.5"],
+    ["recs", "push", "--yes"],
+    ["recs", "push", "--limit", "1"],
+    ["recs", "push", "--verbose"],
+    ["recs", "push", "--existing"],
+    ["recs", "push", "--config", "config.json"],
+    ["recs", "push", "--port", "4000"],
+    ["recs", "push", "extra"],
+    ["recs", "serve", "--token", "msr_x"],
+    ["recs", "refresh", "--server", "https://example.test"],
     ["check", "--port", "5000"],
     ["sync", "--port", "5000"],
     ["login", "--port", "5000"],
@@ -92,6 +118,10 @@ test("usage documents recs commands, port and data file", () => {
   for (const token of [
     "recs refresh",
     "recs serve",
+    "recs push",
+    "--server",
+    "--token",
+    "MOVIESYNC_RECS_TOKEN",
     "--port <n>",
     "4310",
     "recs.sqlite3",

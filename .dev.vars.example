@@ -1,0 +1,9 @@
+# Local Cloudflare Pages dev environment.
+# Copy to .dev.vars and fill with development values; never commit .dev.vars.
+APP_ORIGIN="http://127.0.0.1:8788"
+CLERK_ACCOUNTS_URL="https://accounts.recs.alexjust.xyz"
+CLERK_FRONTEND_API="https://clerk.recs.alexjust.xyz"
+CLERK_PUBLISHABLE_KEY="pk_test_replace_me"
+CLERK_SECRET_KEY="sk_test_replace_me"
+CLERK_JWT_KEY="-----BEGIN PUBLIC KEY-----\nreplace_me\n-----END PUBLIC KEY-----"
+CLERK_WEBHOOK_SIGNING_SECRET="whsec_replace_me"

@@ -536,6 +536,18 @@ test("GET /api/titles/:id returns detail, 404 for unknown and 400 for malformed 
   assert.deepEqual(await unknownApi.json(), { error: "Not found" });
 });
 
+test("GET /api/config reports local mode with standard security headers", async () => {
+  const res = await get("/api/config");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const csp = res.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.doesNotMatch(csp, /unsafe-inline|clerk\./);
+  assert.deepEqual(await res.json(), { hosted: false });
+});
+
 test("static assets are served with security headers and unknown paths 404", async () => {
   const home = await get("/");
   assert.equal(home.status, 200);
