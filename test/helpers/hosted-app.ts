@@ -95,6 +95,29 @@ export function hostedRequest(
   );
 }
 
+export async function createSyncTokenViaApi(
+  ctx: HostedTestApp,
+  userToken = "alice",
+): Promise<{ token: string; id: string }> {
+  const res = await hostedRequest(ctx.app, ctx.env, "/api/me/tokens", {
+    method: "POST",
+    headers: clerkHeaders(userToken),
+    body: JSON.stringify({
+      label: "Sync test",
+      consent: true,
+      consentVersion: 1,
+    }),
+  });
+  if (res.status !== 200) {
+    throw new Error(`Failed to create sync token: HTTP ${res.status}`);
+  }
+  const payload = (await res.json()) as {
+    token: string;
+    item: { id: string };
+  };
+  return { token: payload.token, id: payload.item.id };
+}
+
 export function clerkHeaders(
   userToken: string,
   extra: Record<string, string> = {},

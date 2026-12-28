@@ -1,6 +1,9 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { BadRequestError } from "../recs/query-params.ts";
+import {
+  BadRequestError,
+  parseRecommendationsQuery,
+} from "../recs/query-params.ts";
 import { SNAPSHOT_LIMITS } from "../recs/snapshot.ts";
 import {
   SnapshotValidationError,
@@ -30,6 +33,15 @@ import {
   verifySyncToken,
   wipeUserData,
 } from "./repo-accounts.ts";
+import {
+  getActiveMeta,
+  getActiveProfile,
+  getActiveTitleDetail,
+  listActiveSkipped,
+  queryActiveRecommendations,
+  skipActiveTitle,
+  unskipActiveTitle,
+} from "./repo-reads.ts";
 import { addUploadBatch, commitUpload, startUpload } from "./repo-sync.ts";
 
 export interface HostedAppOptions {
@@ -80,6 +92,32 @@ export function createHostedApp(options: HostedAppOptions) {
   };
   app.use("/api/me", requireClerk);
   app.use("/api/me/*", requireClerk);
+  app.use("/api/recommendations", requireClerk);
+  app.use("/api/titles/*", requireClerk);
+  app.use("/api/skipped", requireClerk);
+  app.use("/api/profile", requireClerk);
+  app.use("/api/meta", requireClerk);
+
+  const decodeTitleId = (pathname: string, suffix: string): string | null => {
+    const prefix = "/api/titles/";
+    if (!pathname.startsWith(prefix)) return null;
+    const raw = suffix
+      ? pathname.endsWith(suffix)
+        ? pathname.slice(prefix.length, -suffix.length)
+        : null
+      : pathname.slice(prefix.length);
+    if (raw === null || raw === "" || raw.includes("/")) return null;
+    try {
+      const id = decodeURIComponent(raw);
+      if (id === "" || id.length > 300) {
+        throw new BadRequestError("Invalid title id");
+      }
+      return id;
+    } catch (error) {
+      if (error instanceof BadRequestError) throw error;
+      throw new BadRequestError("Invalid title id");
+    }
+  };
 
   const requireSyncToken = async (
     c: HostedContext,
@@ -212,6 +250,66 @@ export function createHostedApp(options: HostedAppOptions) {
     return c.json({ deleted: true });
   });
   app.all("/api/me/data", (c) => methodNotAllowed(c, "DELETE"));
+
+  app.get("/api/recommendations", async (c) => {
+    const query = parseRecommendationsQuery(new URL(c.req.url).searchParams);
+    return c.json(
+      await queryActiveRecommendations(c.env.DB, c.get("userId"), query),
+    );
+  });
+  app.all("/api/recommendations", (c) => methodNotAllowed(c, "GET"));
+
+  app.get("/api/titles/:id", async (c) => {
+    const id = decodeTitleId(new URL(c.req.url).pathname, "");
+    if (id === null) return c.json({ error: "Title not found" }, 404);
+    const detail = await getActiveTitleDetail(c.env.DB, c.get("userId"), id);
+    if (!detail) return c.json({ error: "Title not found" }, 404);
+    return c.json(detail);
+  });
+  app.all("/api/titles/:id", (c) => methodNotAllowed(c, "GET"));
+
+  app.get("/api/skipped", async (c) => {
+    const items = await listActiveSkipped(c.env.DB, c.get("userId"));
+    return c.json({ total: items.length, items });
+  });
+  app.all("/api/skipped", (c) => methodNotAllowed(c, "GET"));
+
+  app.get("/api/profile", async (c) =>
+    c.json(await getActiveProfile(c.env.DB, c.get("userId"))),
+  );
+  app.all("/api/profile", (c) => methodNotAllowed(c, "GET"));
+
+  app.get("/api/meta", async (c) =>
+    c.json(await getActiveMeta(c.env.DB, c.get("userId"))),
+  );
+  app.all("/api/meta", (c) => methodNotAllowed(c, "GET"));
+
+  app.post("/api/titles/:id/skip", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const id = decodeTitleId(new URL(c.req.url).pathname, "/skip");
+    if (id === null) throw new BadRequestError("Invalid title id");
+    const skippedAt = await skipActiveTitle(
+      c.env.DB,
+      c.get("userId"),
+      id,
+      nowIso(),
+    );
+    if (skippedAt === null) {
+      throw new HttpError(404, "Recommendation not found");
+    }
+    return c.json({ titleId: id, skipped: true, skippedAt });
+  });
+  app.delete("/api/titles/:id/skip", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const id = decodeTitleId(new URL(c.req.url).pathname, "/skip");
+    if (id === null) throw new BadRequestError("Invalid title id");
+    const unskipped = await unskipActiveTitle(c.env.DB, c.get("userId"), id);
+    if (!unskipped) {
+      throw new HttpError(404, "Recommendation not found");
+    }
+    return c.json({ titleId: id, skipped: false });
+  });
+  app.all("/api/titles/:id/skip", (c) => methodNotAllowed(c, "POST, DELETE"));
 
   app.post("/api/sync/start", async (c) => {
     assertJsonContentType(c.req.raw);
