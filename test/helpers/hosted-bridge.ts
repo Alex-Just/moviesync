@@ -48,13 +48,9 @@ export async function startHostedBridge(
           const responseBody = Buffer.from(await response.arrayBuffer());
           res.writeHead(response.status);
           res.end(responseBody);
-        } catch (error) {
+        } catch {
           res.writeHead(500, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
+          res.end(JSON.stringify({ error: "Hosted bridge error" }));
         }
       })();
     });
