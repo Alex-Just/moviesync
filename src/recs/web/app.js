@@ -178,6 +178,22 @@ const els = {
     document.querySelectorAll("[data-source-mode]"),
   ),
   resetButton: document.getElementById("reset-filters"),
+  presetSelect: document.getElementById("preset-select"),
+  presetDirty: document.getElementById("preset-dirty"),
+  presetResetButton: document.getElementById("preset-reset-button"),
+  presetSaveButton: document.getElementById("preset-save-button"),
+  presetManageButton: document.getElementById("preset-manage-button"),
+  presetDialog: document.getElementById("preset-dialog"),
+  presetDialogClose: document.getElementById("preset-dialog-close"),
+  presetForm: document.getElementById("preset-form"),
+  presetName: document.getElementById("preset-name"),
+  presetNameLabel: document.getElementById("preset-name-label"),
+  presetFormError: document.getElementById("preset-form-error"),
+  presetSaveSubmit: document.getElementById("preset-save-submit"),
+  presetEditCancel: document.getElementById("preset-edit-cancel"),
+  presetList: document.getElementById("preset-list"),
+  presetEmpty: document.getElementById("preset-empty"),
+  presetCount: document.getElementById("preset-count"),
   limitSelect: document.getElementById("filter-limit"),
   resultSummary: document.getElementById("result-summary"),
   errorBanner: document.getElementById("error-banner"),
@@ -265,6 +281,11 @@ let currentUser = null;
 let currentAccount = null;
 let hostedAuthGeneration = 0;
 let requiredConsentVersion = 1;
+let presets = [];
+let activePresetId = null;
+let editingPresetId = null;
+let confirmDeletePresetId = null;
+let presetSaving = false;
 let eventsBound = false;
 let suppressCriteriaSave = false;
 let criteriaDirty = false;
@@ -594,6 +615,9 @@ function readStateFromUrl() {
 }
 
 const CRITERIA_STORAGE_KEY = "moviesync.recs.criteria.v1";
+const PRESETS_STORAGE_KEY = "moviesync.recs.presets.v1";
+const MAX_PRESETS = 30;
+const MAX_PRESET_NAME = 60;
 const CRITERIA_KEYS = [
   "q",
   "type",
@@ -751,12 +775,600 @@ function loadStoredCriteriaState(view) {
   return storedCriteriaState(raw, view);
 }
 
+/* ---------- Filter presets ---------- */
+
+function sanitizePreset(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = typeof raw.id === "string" && raw.id !== "" ? raw.id : null;
+  const name =
+    typeof raw.name === "string"
+      ? raw.name.trim().slice(0, MAX_PRESET_NAME)
+      : "";
+  const criteria = typeof raw.criteria === "string" ? raw.criteria : null;
+  if (!id || name === "" || criteria === null) return null;
+  const preset = { id, name, criteria };
+  if (typeof raw.createdAt === "string") preset.createdAt = raw.createdAt;
+  if (typeof raw.updatedAt === "string") preset.updatedAt = raw.updatedAt;
+  return preset;
+}
+
+function presetById(id) {
+  return presets.find((preset) => preset.id === id) ?? null;
+}
+
+function activePreset() {
+  return activePresetId ? presetById(activePresetId) : null;
+}
+
+function currentCriteriaString() {
+  return criteriaParamsFromState().toString();
+}
+
+function isActivePresetDirty() {
+  const preset = activePreset();
+  return Boolean(preset) && currentCriteriaString() !== preset.criteria;
+}
+
+function loadLocalPresetState() {
+  try {
+    const raw = window.localStorage.getItem(PRESETS_STORAGE_KEY);
+    if (raw === null) {
+      presets = [];
+      activePresetId = null;
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed?.presets) ? parsed.presets : [];
+    presets = list.map(sanitizePreset).filter(Boolean).slice(0, MAX_PRESETS);
+    const savedActive =
+      typeof parsed?.activePresetId === "string" ? parsed.activePresetId : null;
+    activePresetId = presets.some((preset) => preset.id === savedActive)
+      ? savedActive
+      : null;
+  } catch {
+    presets = [];
+    activePresetId = null;
+  }
+}
+
+function saveLocalPresetState() {
+  try {
+    window.localStorage.setItem(
+      PRESETS_STORAGE_KEY,
+      JSON.stringify({ presets, activePresetId }),
+    );
+  } catch {
+    // Storage can be unavailable (private mode, disabled cookies); ignore.
+  }
+}
+
+function applyAccountPresets(account) {
+  const list = Array.isArray(account?.presets) ? account.presets : [];
+  presets = list.map(sanitizePreset).filter(Boolean).slice(0, MAX_PRESETS);
+  const savedActive =
+    typeof account?.activePresetId === "string" ? account.activePresetId : null;
+  activePresetId = presets.some((preset) => preset.id === savedActive)
+    ? savedActive
+    : null;
+  renderPresetOptions();
+}
+
+function localPresetId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  return `preset-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function ensureUniquePresetName(name, exceptId = null) {
+  const wanted = name.trim().toLowerCase();
+  return !presets.some(
+    (preset) => preset.id !== exceptId && preset.name.toLowerCase() === wanted,
+  );
+}
+
+function describePresetCriteria(raw) {
+  const params = new URLSearchParams(raw);
+  let count = 0;
+  for (const key of new Set(params.keys())) count += params.getAll(key).length;
+  if (count === 0) return "Default filters";
+  return `${count} filter${count === 1 ? "" : "s"}`;
+}
+
+function updatePresetIndicators() {
+  if (!els.presetSelect) return;
+  const preset = activePreset();
+  const selectedId = preset ? preset.id : "";
+  if (els.presetSelect.value !== selectedId) {
+    els.presetSelect.value = selectedId;
+  }
+  const dirty = isActivePresetDirty();
+  if (els.presetDirty) els.presetDirty.hidden = !dirty;
+  if (els.presetResetButton) els.presetResetButton.hidden = !dirty;
+}
+
+function renderPresetOptions() {
+  if (!els.presetSelect) return;
+  if (activePresetId !== null && !presetById(activePresetId)) {
+    activePresetId = null;
+  }
+  const options = [
+    h("option", { attrs: { value: "" }, text: "Custom filters" }),
+  ];
+  for (const preset of presets) {
+    options.push(
+      h("option", { attrs: { value: preset.id }, text: preset.name }),
+    );
+  }
+  els.presetSelect.replaceChildren(...options);
+  els.presetSelect.value = activePreset()?.id ?? "";
+  updatePresetIndicators();
+}
+
+function clearPresetFormError() {
+  if (!els.presetFormError) return;
+  els.presetFormError.textContent = "";
+  els.presetFormError.hidden = true;
+}
+
+function showPresetFormError(message) {
+  if (!els.presetFormError) return;
+  els.presetFormError.textContent = message;
+  els.presetFormError.hidden = false;
+}
+
+function setPresetFormMode() {
+  const editing = editingPresetId ? presetById(editingPresetId) : null;
+  if (!els.presetNameLabel) return;
+  if (editing) {
+    els.presetNameLabel.textContent = "Rename preset";
+    els.presetSaveSubmit.textContent = "Save name";
+    els.presetEditCancel.hidden = false;
+  } else {
+    els.presetNameLabel.textContent = "Preset name";
+    els.presetSaveSubmit.textContent = "Save preset";
+    els.presetEditCancel.hidden = true;
+  }
+}
+
+function setPresetDialogOpen(open) {
+  if (!els.presetDialog) return;
+  if (open) {
+    if (!els.presetDialog.open) {
+      if (typeof els.presetDialog.showModal === "function") {
+        els.presetDialog.showModal();
+      } else {
+        els.presetDialog.setAttribute("open", "");
+      }
+    }
+  } else if (els.presetDialog.open) {
+    els.presetDialog.close();
+  } else {
+    els.presetDialog.removeAttribute("open");
+  }
+}
+
+function openPresetDialog(focusName = false) {
+  editingPresetId = null;
+  confirmDeletePresetId = null;
+  clearPresetFormError();
+  els.presetName.value = "";
+  setPresetFormMode();
+  renderPresetDialogList();
+  setPresetDialogOpen(true);
+  if (focusName) els.presetName.focus();
+}
+
+function closePresetDialog() {
+  setPresetDialogOpen(false);
+}
+
+function resetPresetEditState() {
+  editingPresetId = null;
+  confirmDeletePresetId = null;
+  clearPresetFormError();
+  if (els.presetName) els.presetName.value = "";
+  setPresetFormMode();
+}
+
+function beginPresetRename(presetId) {
+  const preset = presetById(presetId);
+  if (!preset) return;
+  editingPresetId = preset.id;
+  confirmDeletePresetId = null;
+  clearPresetFormError();
+  els.presetName.value = preset.name;
+  setPresetFormMode();
+  renderPresetDialogList();
+  els.presetName.focus();
+  els.presetName.select();
+}
+
+function cancelPresetEdit() {
+  resetPresetEditState();
+  renderPresetDialogList();
+}
+
+function renderPresetDialogList() {
+  if (!els.presetList) return;
+  els.presetEmpty.hidden = presets.length > 0;
+  els.presetList.hidden = presets.length === 0;
+  if (els.presetCount) {
+    els.presetCount.textContent = `${presets.length} / ${MAX_PRESETS}`;
+  }
+  if (presets.length === 0) {
+    els.presetList.replaceChildren();
+    return;
+  }
+  const rows = presets.map((preset) => {
+    const isActive = preset.id === activePresetId;
+    const dirty = isActive && isActivePresetDirty();
+    const meta = h("div", { class: "preset-row-meta" }, [
+      h("span", { class: "preset-row-name", text: preset.name }),
+      isActive
+        ? h("span", {
+            class: "preset-badge",
+            text: dirty ? "Active · edited" : "Active",
+          })
+        : null,
+      h("span", {
+        class: "preset-row-summary",
+        text: describePresetCriteria(preset.criteria),
+      }),
+    ]);
+    let actions;
+    if (confirmDeletePresetId === preset.id) {
+      actions = h("div", { class: "preset-row-actions" }, [
+        h("span", { class: "preset-confirm-label", text: "Delete preset?" }),
+        h("button", {
+          class: "btn btn-danger",
+          type: "button",
+          text: "Delete",
+          events: {
+            click: () => {
+              void confirmPresetDelete(preset.id);
+            },
+          },
+        }),
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Cancel",
+          events: {
+            click: () => {
+              confirmDeletePresetId = null;
+              renderPresetDialogList();
+            },
+          },
+        }),
+      ]);
+    } else {
+      actions = h("div", { class: "preset-row-actions" }, [
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Use",
+          attrs: { "aria-label": `Use preset ${preset.name}` },
+          events: {
+            click: () => {
+              void (async () => {
+                const ok = await selectPreset(preset.id);
+                if (ok) closePresetDialog();
+              })();
+            },
+          },
+        }),
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Update filters",
+          attrs: { title: "Replace this preset with the current filters" },
+          events: {
+            click: () => {
+              void updatePresetCriteriaFromCurrent(preset.id);
+            },
+          },
+        }),
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Rename",
+          events: { click: () => beginPresetRename(preset.id) },
+        }),
+        h("button", {
+          class: "btn",
+          type: "button",
+          text: "Delete",
+          attrs: { "aria-label": `Delete preset ${preset.name}` },
+          events: {
+            click: () => {
+              confirmDeletePresetId = preset.id;
+              renderPresetDialogList();
+            },
+          },
+        }),
+      ]);
+    }
+    return h("div", { class: `preset-row${isActive ? " is-active" : ""}` }, [
+      meta,
+      actions,
+    ]);
+  });
+  els.presetList.replaceChildren(...rows);
+}
+
+function applyCriteriaState(rawCriteria) {
+  const previousView = state.view;
+  state = storedCriteriaState(rawCriteria, previousView);
+  state.page = 1;
+  window.clearTimeout(searchTimer);
+  closeAllMultiPanels();
+  els.advancedFilters.open = advancedFilterCount() > 0;
+  const previousSuppress = suppressCriteriaSave;
+  suppressCriteriaSave = true;
+  syncControls();
+  syncUrl("replace");
+  suppressCriteriaSave = previousSuppress;
+  hideError();
+  if (state.view === "profile") void loadProfile();
+  else if (state.view === "skipped") void loadSkipped();
+  else void loadRecommendations();
+}
+
+async function createPresetInStore(name, criteria) {
+  const trimmed = name.trim();
+  if (trimmed === "") throw new Error("Preset name is required.");
+  if (trimmed.length > MAX_PRESET_NAME) {
+    throw new Error(
+      `Preset name must be at most ${MAX_PRESET_NAME} characters.`,
+    );
+  }
+  if (!ensureUniquePresetName(trimmed)) {
+    throw new Error("Preset name already exists.");
+  }
+  if (presets.length >= MAX_PRESETS) {
+    throw new Error("Preset limit reached.");
+  }
+  if (hostedMode) {
+    const generation = hostedAuthGeneration;
+    const result = await apiSend("/api/me/presets", "POST", {
+      name: trimmed,
+      criteria,
+    });
+    if (generation !== hostedAuthGeneration) return null;
+    const preset = sanitizePreset(result?.preset);
+    if (!preset) throw new Error("Could not save preset.");
+    presets = [...presets, preset];
+    renderPresetOptions();
+    if (els.presetDialog?.open) renderPresetDialogList();
+    return preset;
+  }
+  const preset = { id: localPresetId(), name: trimmed, criteria };
+  presets = [...presets, preset];
+  saveLocalPresetState();
+  renderPresetOptions();
+  if (els.presetDialog?.open) renderPresetDialogList();
+  return preset;
+}
+
+async function updatePresetInStore(presetId, patch) {
+  const existing = presetById(presetId);
+  if (!existing) throw new Error("Preset not found.");
+  const nextPatch = { ...patch };
+  if (nextPatch.name !== undefined) {
+    const trimmed = nextPatch.name.trim();
+    if (trimmed === "") throw new Error("Preset name is required.");
+    if (trimmed.length > MAX_PRESET_NAME) {
+      throw new Error(
+        `Preset name must be at most ${MAX_PRESET_NAME} characters.`,
+      );
+    }
+    if (!ensureUniquePresetName(trimmed, presetId)) {
+      throw new Error("Preset name already exists.");
+    }
+    nextPatch.name = trimmed;
+  }
+  if (hostedMode) {
+    const generation = hostedAuthGeneration;
+    const result = await apiSend(
+      `/api/me/presets/${encodeURIComponent(presetId)}`,
+      "PUT",
+      nextPatch,
+    );
+    if (generation !== hostedAuthGeneration) return null;
+    const updated = sanitizePreset(result?.preset);
+    if (!updated) throw new Error("Could not update preset.");
+    presets = presets.map((preset) =>
+      preset.id === presetId ? updated : preset,
+    );
+    renderPresetOptions();
+    if (els.presetDialog?.open) renderPresetDialogList();
+    return updated;
+  }
+  const updated = { ...existing, ...nextPatch };
+  presets = presets.map((preset) =>
+    preset.id === presetId ? updated : preset,
+  );
+  saveLocalPresetState();
+  renderPresetOptions();
+  if (els.presetDialog?.open) renderPresetDialogList();
+  return updated;
+}
+
+async function deletePresetInStore(presetId) {
+  const existing = presetById(presetId);
+  if (!existing) return false;
+  if (hostedMode) {
+    const generation = hostedAuthGeneration;
+    const result = await apiSend(
+      `/api/me/presets/${encodeURIComponent(presetId)}`,
+      "DELETE",
+    );
+    if (generation !== hostedAuthGeneration) return false;
+    presets = presets.filter((preset) => preset.id !== presetId);
+    const nextActive =
+      typeof result?.activePresetId === "string"
+        ? result.activePresetId
+        : activePresetId === presetId
+          ? null
+          : activePresetId;
+    activePresetId = presets.some((preset) => preset.id === nextActive)
+      ? nextActive
+      : null;
+    renderPresetOptions();
+    if (els.presetDialog?.open) renderPresetDialogList();
+    return true;
+  }
+  presets = presets.filter((preset) => preset.id !== presetId);
+  if (activePresetId === presetId) activePresetId = null;
+  saveLocalPresetState();
+  renderPresetOptions();
+  if (els.presetDialog?.open) renderPresetDialogList();
+  return true;
+}
+
+async function clearActivePresetInStore() {
+  if (activePresetId === null) return;
+  if (hostedMode) {
+    const generation = hostedAuthGeneration;
+    const result = await apiSend("/api/me/active-preset", "PUT", {
+      presetId: null,
+    });
+    if (generation !== hostedAuthGeneration) return;
+    activePresetId =
+      typeof result?.activePresetId === "string" ? result.activePresetId : null;
+  } else {
+    activePresetId = null;
+    saveLocalPresetState();
+  }
+  renderPresetOptions();
+  if (els.presetDialog?.open) renderPresetDialogList();
+}
+
+async function activatePresetInStore(presetId) {
+  const preset = presetById(presetId);
+  if (!preset) throw new Error("Preset not found.");
+  if (hostedMode) {
+    const generation = hostedAuthGeneration;
+    const result = await apiSend("/api/me/active-preset", "PUT", {
+      presetId,
+    });
+    if (generation !== hostedAuthGeneration) return null;
+    activePresetId =
+      typeof result?.activePresetId === "string"
+        ? result.activePresetId
+        : presetId;
+    criteriaDirty = false;
+    pendingCriteria = null;
+    window.clearTimeout(criteriaSaveTimer);
+    return preset;
+  }
+  activePresetId = presetId;
+  saveLocalPresetState();
+  return preset;
+}
+
+async function selectPreset(presetId) {
+  try {
+    const preset = await activatePresetInStore(presetId);
+    if (!preset) return false;
+    applyCriteriaState(preset.criteria);
+    return true;
+  } catch (error) {
+    renderPresetOptions();
+    showToast(errorMessage(error));
+    return false;
+  }
+}
+
+async function resetPresetChanges() {
+  const preset = activePreset();
+  if (!preset) return;
+  await selectPreset(preset.id);
+}
+
+async function updatePresetCriteriaFromCurrent(presetId) {
+  clearPresetFormError();
+  try {
+    const updated = await updatePresetInStore(presetId, {
+      criteria: currentCriteriaString(),
+    });
+    if (!updated) return;
+    if (hostedMode && activePresetId === presetId) {
+      const generation = hostedAuthGeneration;
+      const result = await apiSend("/api/me/active-preset", "PUT", {
+        presetId,
+      });
+      if (generation !== hostedAuthGeneration) return;
+      activePresetId =
+        typeof result?.activePresetId === "string"
+          ? result.activePresetId
+          : presetId;
+      criteriaDirty = false;
+      pendingCriteria = null;
+      window.clearTimeout(criteriaSaveTimer);
+    }
+    updatePresetIndicators();
+    renderPresetDialogList();
+    showToast("Preset updated.");
+  } catch (error) {
+    showPresetFormError(errorMessage(error));
+  }
+}
+
+async function confirmPresetDelete(presetId) {
+  clearPresetFormError();
+  try {
+    const deleted = await deletePresetInStore(presetId);
+    if (!deleted) return;
+    confirmDeletePresetId = null;
+    if (editingPresetId === presetId) resetPresetEditState();
+    renderPresetDialogList();
+    showToast("Preset deleted.");
+  } catch (error) {
+    showPresetFormError(errorMessage(error));
+  }
+}
+
+async function handlePresetFormSubmit(event) {
+  event.preventDefault();
+  if (presetSaving) return;
+  clearPresetFormError();
+  const name = els.presetName.value.trim();
+  presetSaving = true;
+  els.presetSaveSubmit.disabled = true;
+  try {
+    if (editingPresetId) {
+      const updated = await updatePresetInStore(editingPresetId, { name });
+      if (!updated) return;
+      resetPresetEditState();
+      renderPresetDialogList();
+      renderPresetOptions();
+      showToast("Preset renamed.");
+      return;
+    }
+    const created = await createPresetInStore(name, currentCriteriaString());
+    if (!created) return;
+    const ok = await selectPreset(created.id);
+    if (ok) {
+      resetPresetEditState();
+      closePresetDialog();
+      showToast("Preset saved.");
+    }
+  } catch (error) {
+    showPresetFormError(errorMessage(error));
+  } finally {
+    presetSaving = false;
+    els.presetSaveSubmit.disabled = false;
+  }
+}
+
 function syncUrl(mode = "push") {
   const query = stateToSearchParams().toString();
   const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
   if (mode === "replace") window.history.replaceState({}, "", url);
   else window.history.pushState({}, "", url);
   saveSearchCriteria();
+  updatePresetIndicators();
 }
 
 function apiParamsFromState() {
@@ -1187,6 +1799,7 @@ function syncControls() {
   const advancedCount = advancedFilterCount();
   els.advancedCount.hidden = advancedCount === 0;
   els.advancedCount.textContent = String(advancedCount);
+  updatePresetIndicators();
 }
 
 function applyControls(mode = "push") {
@@ -1209,6 +1822,7 @@ function commitStateChange(mode = "push") {
 function resetFilters() {
   const previousView = state.view;
   const previousLimit = state.limit;
+  const previousPresetId = activePresetId;
   state = buildDefaultState();
   state.view = previousView;
   state.limit = previousLimit;
@@ -1220,6 +1834,12 @@ function resetFilters() {
   syncUrl("push");
   hideError();
   loadRecommendations();
+  if (previousPresetId !== null) {
+    void clearActivePresetInStore().catch((error) => {
+      renderPresetOptions();
+      showToast(errorMessage(error));
+    });
+  }
 }
 
 function goToPage(page) {
@@ -2794,6 +3414,36 @@ function bindEvents() {
 
   els.resetButton.addEventListener("click", resetFilters);
 
+  els.presetSelect.addEventListener("change", () => {
+    const presetId = els.presetSelect.value;
+    if (presetId === "") {
+      void clearActivePresetInStore().catch((error) => {
+        renderPresetOptions();
+        showToast(errorMessage(error));
+      });
+      return;
+    }
+    void selectPreset(presetId);
+  });
+  els.presetResetButton.addEventListener("click", () => {
+    void resetPresetChanges();
+  });
+  els.presetSaveButton.addEventListener("click", () => openPresetDialog(true));
+  els.presetManageButton.addEventListener("click", () =>
+    openPresetDialog(false),
+  );
+  els.presetForm.addEventListener("submit", (event) => {
+    void handlePresetFormSubmit(event);
+  });
+  els.presetEditCancel.addEventListener("click", () => cancelPresetEdit());
+  els.presetDialogClose.addEventListener("click", () => closePresetDialog());
+  els.presetDialog.addEventListener("click", (event) => {
+    if (event.target === els.presetDialog) closePresetDialog();
+  });
+  els.presetDialog.addEventListener("close", () => {
+    resetPresetEditState();
+  });
+
   els.detailClose.addEventListener("click", () => els.detailDialog.close());
   els.detailDialog.addEventListener("click", (event) => {
     if (event.target === els.detailDialog) els.detailDialog.close();
@@ -2934,7 +3584,12 @@ function showSignedOutView(message) {
   if (els.syncSection) els.syncSection.hidden = true;
   if (els.deleteDataDialog?.open) els.deleteDataDialog.close();
   if (els.detailDialog?.open) els.detailDialog.close();
+  if (els.presetDialog?.open) els.presetDialog.close();
   if (els.detailBody) els.detailBody.replaceChildren();
+  presets = [];
+  activePresetId = null;
+  resetPresetEditState();
+  renderPresetOptions();
   if (els.signedOutMessage) {
     els.signedOutMessage.textContent =
       message ||
@@ -3010,6 +3665,7 @@ async function refreshHostedAccount() {
     }
     currentAccount = me;
     trackConsentVersion(me);
+    applyAccountPresets(me);
     if (me.user) currentUser = me.user;
     renderAccountBar();
     applyOnboardingState();
@@ -3122,6 +3778,7 @@ async function loadHostedSyncPanel() {
     }
     currentAccount = me;
     trackConsentVersion(me);
+    applyAccountPresets(me);
     if (me.user) currentUser = me.user;
     renderAccountBar();
     applyOnboardingState();
@@ -3307,7 +3964,9 @@ async function initLocal() {
       restored = true;
     }
   }
+  loadLocalPresetState();
   bindEventsOnce();
+  renderPresetOptions();
   await initWithState(next, restored);
 }
 
@@ -3335,6 +3994,7 @@ async function bootHosted() {
   }
   currentAccount = me;
   trackConsentVersion(me);
+  applyAccountPresets(me);
   currentUser = me.user || {
     id: clerk.user.id,
     email: clerk.user.primaryEmailAddress?.emailAddress ?? undefined,

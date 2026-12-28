@@ -1,6 +1,12 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
+  parseActivePresetBody,
+  parsePresetCreateBody,
+  parsePresetUpdateBody,
+} from "../recs/preset-validate.ts";
+import { PRESET_LIMITS } from "../recs/presets.ts";
+import {
   BadRequestError,
   parseRecommendationsQuery,
 } from "../recs/query-params.ts";
@@ -43,6 +49,14 @@ import {
   skipActiveTitle,
   unskipActiveTitle,
 } from "./repo-reads.ts";
+import {
+  applyPreset,
+  clearActivePreset,
+  createPreset,
+  deletePreset,
+  listPresets,
+  updatePreset,
+} from "./repo-presets.ts";
 import { addUploadBatch, commitUpload, startUpload } from "./repo-sync.ts";
 
 export interface HostedAppOptions {
@@ -77,6 +91,12 @@ const PUBLIC_API_PATHS = new Set([
   "/api/health",
   "/api/webhooks/clerk",
 ]);
+
+function assertValidCriteria(criteria: string): void {
+  assertHostedRecommendationQueryLimits(
+    parseRecommendationsQuery(new URLSearchParams(criteria)),
+  );
+}
 
 export function createHostedApp(options: HostedAppOptions) {
   const app = new Hono<HostedBindings>();
@@ -189,11 +209,16 @@ export function createHostedApp(options: HostedAppOptions) {
 
   app.get("/api/me", async (c) => {
     const userId = c.get("userId");
-    const user = await c.get("auth").getUser(userId);
-    const account = await getAccount(c.env.DB, userId);
+    const [user, account, presets] = await Promise.all([
+      c.get("auth").getUser(userId),
+      getAccount(c.env.DB, userId),
+      listPresets(c.env.DB, userId),
+    ]);
     return c.json({
       user,
       criteria: account?.criteria ?? "",
+      activePresetId: account?.activePresetId ?? null,
+      presets,
       hasSnapshot: account?.activeUploadId != null,
       lastSyncAt: account?.lastSyncAt ?? null,
       syncConsentAt: account?.syncConsentAt ?? null,
@@ -210,13 +235,85 @@ export function createHostedApp(options: HostedAppOptions) {
       SNAPSHOT_LIMITS.maxCriteriaLength + 1024,
     );
     const criteria = parseCriteriaBody(body);
-    assertHostedRecommendationQueryLimits(
-      parseRecommendationsQuery(new URLSearchParams(criteria)),
-    );
+    assertValidCriteria(criteria);
     await saveCriteria(c.env.DB, c.get("userId"), criteria, nowIso());
     return c.json({ criteria });
   });
   app.all("/api/me/criteria", (c) => methodNotAllowed(c, "PUT"));
+
+  app.get("/api/me/presets", async (c) => {
+    const userId = c.get("userId");
+    const [presets, account] = await Promise.all([
+      listPresets(c.env.DB, userId),
+      getAccount(c.env.DB, userId),
+    ]);
+    return c.json({
+      presets,
+      activePresetId: account?.activePresetId ?? null,
+    });
+  });
+  app.post("/api/me/presets", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const body = await readBoundedJson(c.req.raw, 8192);
+    const parsed = parsePresetCreateBody(body);
+    assertValidCriteria(parsed.criteria);
+    const preset = await createPreset(
+      c.env.DB,
+      c.get("userId"),
+      parsed,
+      nowIso(),
+    );
+    return c.json({ preset });
+  });
+  app.all("/api/me/presets", (c) => methodNotAllowed(c, "GET, POST"));
+
+  app.put("/api/me/presets/:id", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const id = c.req.param("id");
+    if (!id || id.length > PRESET_LIMITS.maxPresetIdLength) {
+      throw new HttpError(404, "Preset not found");
+    }
+    const body = await readBoundedJson(c.req.raw, 8192);
+    const parsed = parsePresetUpdateBody(body);
+    if (parsed.criteria !== undefined) {
+      assertValidCriteria(parsed.criteria);
+    }
+    const preset = await updatePreset(
+      c.env.DB,
+      c.get("userId"),
+      id,
+      parsed,
+      nowIso(),
+    );
+    if (!preset) throw new HttpError(404, "Preset not found");
+    return c.json({ preset });
+  });
+  app.delete("/api/me/presets/:id", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const id = c.req.param("id");
+    if (!id || id.length > PRESET_LIMITS.maxPresetIdLength) {
+      throw new HttpError(404, "Preset not found");
+    }
+    const result = await deletePreset(c.env.DB, c.get("userId"), id, nowIso());
+    if (!result.deleted) throw new HttpError(404, "Preset not found");
+    return c.json({
+      deleted: true,
+      activePresetId: result.activePresetId,
+    });
+  });
+  app.all("/api/me/presets/:id", (c) => methodNotAllowed(c, "PUT, DELETE"));
+
+  app.put("/api/me/active-preset", async (c) => {
+    await assertSameOriginJson(c.req.raw, c.env.APP_ORIGIN);
+    const body = await readBoundedJson(c.req.raw, 4096);
+    const { presetId } = parseActivePresetBody(body);
+    const result =
+      presetId === null
+        ? await clearActivePreset(c.env.DB, c.get("userId"), nowIso())
+        : await applyPreset(c.env.DB, c.get("userId"), presetId, nowIso());
+    return c.json(result);
+  });
+  app.all("/api/me/active-preset", (c) => methodNotAllowed(c, "PUT"));
 
   app.get("/api/me/tokens", async (c) => {
     const tokens = await listSyncTokens(c.env.DB, c.get("userId"));

@@ -98,6 +98,7 @@ test("test D1 schema creates all hosted tables and indexes", () => {
       "upload_skips",
       "user_skips",
       "sync_tokens",
+      "criteria_presets",
     ]) {
       assert.ok(tables.includes(table), `missing table ${table}`);
     }
@@ -106,6 +107,8 @@ test("test D1 schema creates all hosted tables and indexes", () => {
       .map((row) => String(row.name));
     assert.ok(indexes.includes("idx_user_recs_rank"));
     assert.ok(indexes.includes("idx_sync_tokens_user"));
+    assert.ok(indexes.includes("idx_criteria_presets_name"));
+    assert.ok(indexes.includes("idx_criteria_presets_user"));
   } finally {
     db.close();
   }
@@ -246,6 +249,11 @@ test("all non-public API routes default to auth and errors keep security headers
       ["GET", "/api/me/tokens"],
       ["POST", "/api/me/tokens"],
       ["PUT", "/api/me/criteria"],
+      ["GET", "/api/me/presets"],
+      ["POST", "/api/me/presets"],
+      ["PUT", "/api/me/presets/p1"],
+      ["DELETE", "/api/me/presets/p1"],
+      ["PUT", "/api/me/active-preset"],
       ["DELETE", "/api/me/data"],
       ["GET", "/api/recommendations"],
       ["GET", "/api/titles/tt1"],
