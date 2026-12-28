@@ -160,11 +160,13 @@ function waitForExit(
 async function runCli(
   args: string[],
   token?: string,
+  extraEnv: Record<string, string> = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const env: Record<string, string | undefined> = { ...process.env };
   delete env.MOVIESYNC_RECS_TOKEN;
   delete env.MOVIESYNC_RECS_SERVER;
   if (token !== undefined) env.MOVIESYNC_RECS_TOKEN = token;
+  Object.assign(env, extraEnv);
   const child = spawn(process.execPath, [CLI, ...args], {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -288,6 +290,24 @@ test("moviesync recs push CLI syncs via MOVIESYNC_RECS_TOKEN and prints a safe s
     assert.equal(recs.body.total, 2);
     const meta = await bridgeGet(setup.bridge, "/api/meta");
     assert.equal(meta.body.skippedCount, 1);
+  } finally {
+    await teardownE2E(setup);
+  }
+});
+
+test("CLI uses MOVIESYNC_RECS_SERVER when --server is omitted", async () => {
+  const setup = await setupE2E();
+  try {
+    const run = await runCli(
+      ["recs", "push", "--home", setup.homeDir],
+      setup.token,
+      { MOVIESYNC_RECS_SERVER: setup.bridge.url },
+    );
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(
+      run.stdout.trim(),
+      `Synced to ${setup.bridge.url}: 3 picks, 1 ratings, 1 skips.`,
+    );
   } finally {
     await teardownE2E(setup);
   }

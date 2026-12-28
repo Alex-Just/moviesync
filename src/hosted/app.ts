@@ -72,6 +72,12 @@ function methodNotAllowed(c: HostedContext, allow: string): Response {
   return c.json({ error: "Method not allowed" }, 405);
 }
 
+const PUBLIC_API_PATHS = new Set([
+  "/api/config",
+  "/api/health",
+  "/api/webhooks/clerk",
+]);
+
 export function createHostedApp(options: HostedAppOptions) {
   const app = new Hono<HostedBindings>();
   const authFor = options.authFor;
@@ -91,14 +97,6 @@ export function createHostedApp(options: HostedAppOptions) {
     c.set("userId", user.userId);
     await next();
   };
-  app.use("/api/me", requireClerk);
-  app.use("/api/me/*", requireClerk);
-  app.use("/api/recommendations", requireClerk);
-  app.use("/api/titles/*", requireClerk);
-  app.use("/api/skipped", requireClerk);
-  app.use("/api/profile", requireClerk);
-  app.use("/api/meta", requireClerk);
-
   const decodeTitleId = (pathname: string, suffix: string): string | null => {
     const prefix = "/api/titles/";
     if (!pathname.startsWith(prefix)) return null;
@@ -144,7 +142,18 @@ export function createHostedApp(options: HostedAppOptions) {
     c.set("userId", verified.userId);
     await next();
   };
-  app.use("/api/sync/*", requireSyncToken);
+
+  app.use("/api/*", async (c, next) => {
+    const pathname = c.req.path;
+    if (PUBLIC_API_PATHS.has(pathname)) {
+      await next();
+      return;
+    }
+    if (pathname === "/api/sync" || pathname.startsWith("/api/sync/")) {
+      return requireSyncToken(c, next);
+    }
+    return requireClerk(c, next);
+  });
 
   app.get("/api/config", (c) =>
     c.json({
@@ -188,6 +197,8 @@ export function createHostedApp(options: HostedAppOptions) {
       hasSnapshot: account?.activeUploadId != null,
       lastSyncAt: account?.lastSyncAt ?? null,
       syncConsentAt: account?.syncConsentAt ?? null,
+      consentVersion: account?.consentVersion ?? null,
+      requiredConsentVersion: SNAPSHOT_LIMITS.consentVersion,
     });
   });
   app.all("/api/me", (c) => methodNotAllowed(c, "GET"));
@@ -217,7 +228,9 @@ export function createHostedApp(options: HostedAppOptions) {
     const parsed = parseTokenCreateBody(body);
     const userId = c.get("userId");
     const account = await getAccount(c.env.DB, userId);
-    const needsConsent = account?.syncConsentAt == null;
+    const needsConsent =
+      account?.syncConsentAt == null ||
+      account?.consentVersion !== SNAPSHOT_LIMITS.consentVersion;
     if (
       needsConsent &&
       !(

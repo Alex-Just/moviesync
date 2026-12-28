@@ -836,3 +836,226 @@ test("sync endpoints enforce validation, size, content-type, and bearer auth", a
     ctx.close();
   }
 });
+
+test("staging enforces manifest counts and byte budget while retries stay idempotent", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const { token } = await createToken(ctx);
+    const snapshot = makeSnapshot();
+    const uploadId = await startUpload(ctx, token, snapshot.manifest);
+    const extraRec = makeRecord("tt0000003", "Pick Three", 2021, "film");
+
+    const overflow = await sendBatch(ctx, token, uploadId, "recommendations", [
+      ...snapshot.recommendations,
+      extraRec,
+    ]);
+    assert.equal(overflow.status, 409);
+    assert.deepEqual(await overflow.json(), {
+      error: "Upload exceeds manifest limits",
+    });
+    assert.equal(
+      count(ctx, "user_recommendations", "upload_id = ?", [uploadId]),
+      0,
+    );
+    assert.equal(count(ctx, "user_titles", "upload_id = ?", [uploadId]), 0);
+    assert.equal(
+      Number(
+        ctx.sql("SELECT staged_bytes FROM uploads WHERE upload_id = ?", [
+          uploadId,
+        ])[0]!.staged_bytes,
+      ),
+      0,
+      "failed over-limit batch refunds reserved bytes",
+    );
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assert.equal(
+        (
+          await sendBatch(
+            ctx,
+            token,
+            uploadId,
+            "recommendations",
+            snapshot.recommendations,
+          )
+        ).status,
+        200,
+      );
+    }
+    assert.equal(
+      count(ctx, "user_recommendations", "upload_id = ?", [uploadId]),
+      2,
+    );
+    assert.equal(
+      Number(
+        ctx.sql(
+          "SELECT staged_recommendations FROM uploads WHERE upload_id = ?",
+          [uploadId],
+        )[0]!.staged_recommendations,
+      ),
+      2,
+    );
+
+    const extraAfter = await sendBatch(
+      ctx,
+      token,
+      uploadId,
+      "recommendations",
+      [extraRec],
+    );
+    assert.equal(extraAfter.status, 409);
+    assert.equal(
+      count(ctx, "user_recommendations", "upload_id = ?", [uploadId]),
+      2,
+    );
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assert.equal(
+        (await sendBatch(ctx, token, uploadId, "ratings", snapshot.ratings))
+          .status,
+        200,
+      );
+      assert.equal(
+        (await sendBatch(ctx, token, uploadId, "skips", snapshot.skips)).status,
+        200,
+      );
+    }
+    const extraRating = await sendBatch(ctx, token, uploadId, "ratings", [
+      {
+        titleId: "tt0000002",
+        site: "imdb",
+        rawValue: "7",
+        normalized: 7,
+        observedAt: "2026-12-27T11:00:00.000Z",
+      },
+    ]);
+    assert.equal(extraRating.status, 409);
+    const extraSkip = await sendBatch(ctx, token, uploadId, "skips", [
+      { titleId: "extra-skip", skippedAt: NOW },
+    ]);
+    assert.equal(extraSkip.status, 409);
+    assert.equal(count(ctx, "user_ratings", "upload_id = ?", [uploadId]), 1);
+    assert.equal(count(ctx, "upload_skips", "upload_id = ?", [uploadId]), 2);
+
+    await ctx.db.db
+      .prepare(
+        "UPDATE uploads SET staged_bytes = ? WHERE user_id = ? AND upload_id = ?",
+      )
+      .bind(SNAPSHOT_LIMITS.maxStagedBytes, "user_alice", uploadId)
+      .run();
+    const byteLimit = await sendBatch(
+      ctx,
+      token,
+      uploadId,
+      "recommendations",
+      snapshot.recommendations,
+    );
+    assert.equal(byteLimit.status, 409);
+    assert.deepEqual(await byteLimit.json(), {
+      error: "Upload staging limit exceeded",
+    });
+    assert.equal(
+      Number(
+        ctx.sql("SELECT staged_bytes FROM uploads WHERE upload_id = ?", [
+          uploadId,
+        ])[0]!.staged_bytes,
+      ),
+      SNAPSHOT_LIMITS.maxStagedBytes,
+    );
+  } finally {
+    ctx.close();
+  }
+});
+
+test("stale uncommitted uploads are pruned when a new upload starts", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const snapshot = makeSnapshot();
+    const stale = await repoStartUpload(
+      ctx.db.db,
+      "user_bob",
+      snapshot.manifest,
+      "2026-12-26T00:00:00.000Z",
+    );
+    await ctx.db.db
+      .prepare(
+        "INSERT INTO upload_skips(user_id, upload_id, title_id, skipped_at) VALUES(?, ?, ?, ?)",
+      )
+      .bind("user_bob", stale.uploadId, "tt0000001", NOW)
+      .run();
+    const fresh = await repoStartUpload(
+      ctx.db.db,
+      "user_alice",
+      snapshot.manifest,
+      NOW,
+    );
+    assert.equal(count(ctx, "uploads", "user_id = ?", ["user_bob"]), 0);
+    assert.equal(count(ctx, "upload_skips", "user_id = ?", ["user_bob"]), 0);
+    assert.equal(
+      count(ctx, "uploads", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        fresh.uploadId,
+      ]),
+      1,
+    );
+  } finally {
+    ctx.close();
+  }
+});
+
+test("a late batch cannot mutate an upload after it commits", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const { token } = await createToken(ctx);
+    const snapshot = makeSnapshot();
+    const uploadId = await uploadAll(ctx, token, snapshot);
+    let committed = false;
+    const wrapped = withBatchPause(ctx.db.db, async () => {
+      await repoCommitUpload(
+        ctx.db.db,
+        "user_alice",
+        uploadId,
+        "2026-12-28T00:01:00.000Z",
+      );
+      committed = true;
+    });
+    const originalDb = ctx.env.DB;
+    ctx.env.DB = wrapped;
+    try {
+      const late = await sendBatch(ctx, token, uploadId, "recommendations", [
+        { ...snapshot.recommendations[0]!, score: 9.99 },
+      ]);
+      assert.equal(committed, true);
+      assert.equal(late.status, 409);
+      assert.deepEqual(await late.json(), {
+        error: "Upload already committed",
+      });
+    } finally {
+      ctx.env.DB = originalDb;
+    }
+    assert.equal(
+      ctx.sql("SELECT active_upload_id FROM accounts WHERE user_id = ?", [
+        "user_alice",
+      ])[0]!.active_upload_id,
+      uploadId,
+    );
+    assert.equal(
+      Number(
+        ctx.sql(
+          "SELECT score FROM user_recommendations WHERE user_id = ? AND upload_id = ? AND title_id = ?",
+          ["user_alice", uploadId, "tt0000001"],
+        )[0]!.score,
+      ),
+      8.8,
+    );
+    assert.equal(
+      count(ctx, "user_recommendations", "user_id = ? AND upload_id = ?", [
+        "user_alice",
+        uploadId,
+      ]),
+      2,
+    );
+  } finally {
+    ctx.close();
+  }
+});

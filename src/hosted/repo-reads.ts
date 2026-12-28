@@ -1,8 +1,4 @@
-import {
-  buildMetaData,
-  type MetaRecommendationRow,
-  type RecsMeta,
-} from "../recs/meta.ts";
+import { buildMetaData, type RecsMeta } from "../recs/meta.ts";
 import {
   buildRecommendationFilter,
   parseJson,
@@ -13,13 +9,16 @@ import { BadRequestError } from "../recs/query-params.ts";
 import { rowToRecommendation, rowToTitleMeta } from "../recs/records.ts";
 import { buildHistoryProfile } from "../recs/score.ts";
 import type { SnapshotMeta } from "../recs/snapshot.ts";
-import type {
-  HistoryProfile,
-  RecommendationPage,
-  RecommendationRecord,
-  RecommendationsQuery,
-  RecTitleMeta,
-  SourceStatus,
+import {
+  REC_SITES,
+  REC_SITE_BITS,
+  REC_SITE_LABELS,
+  type HistoryProfile,
+  type RecommendationPage,
+  type RecommendationRecord,
+  type RecommendationsQuery,
+  type RecTitleMeta,
+  type SourceStatus,
 } from "../recs/types.ts";
 import type { D1Database } from "./d1.ts";
 import { getAccount } from "./repo-accounts.ts";
@@ -214,6 +213,24 @@ export async function getActiveProfile(
   return parsed;
 }
 
+function optionalMetaNumber(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function sortCountBreakdown(
+  rows: Record<string, unknown>[],
+): { name: string; count: number }[] {
+  return rows
+    .map((row) => ({
+      name: String(row.name ?? ""),
+      count: Number(row.count) || 0,
+    }))
+    .filter((entry) => entry.name !== "")
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export async function getActiveMeta(
   db: D1Database,
   userId: string,
@@ -234,41 +251,100 @@ export async function getActiveMeta(
     snapshot.metaJson,
     null,
   );
-  const totalRow = await db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM user_recommendations
-       WHERE user_id = ? AND upload_id = ?`,
-    )
-    .bind(userId, snapshot.uploadId)
-    .first<{ n?: unknown }>();
+  const baseWhere = `WHERE r.user_id = ? AND r.upload_id = ?
+    AND NOT EXISTS (
+      SELECT 1 FROM user_skips s
+      WHERE s.user_id = r.user_id AND s.title_id = r.title_id
+    )`;
+  const baseParams = [userId, snapshot.uploadId] as const;
+  const sourceColumns = REC_SITES.map(
+    (site, index) =>
+      `SUM(CASE WHEN (r.site_mask & ${REC_SITE_BITS[site]}) <> 0 THEN 1 ELSE 0 END) AS source_${index}`,
+  ).join(", ");
+  const [totalRow, summaryRow, decadeRows, genreRows, countryRows] =
+    await Promise.all([
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM user_recommendations
+           WHERE user_id = ? AND upload_id = ?`,
+        )
+        .bind(...baseParams)
+        .first<{ n?: unknown }>(),
+      db
+        .prepare(
+          `SELECT COUNT(*) AS visible,
+                  SUM(CASE WHEN t.kind = 'tv' THEN 1 ELSE 0 END) AS tv,
+                  MIN(CASE WHEN t.year IS NOT NULL THEN t.year END) AS min_year,
+                  MAX(CASE WHEN t.year IS NOT NULL THEN t.year END) AS max_year,
+                  ${sourceColumns}
+           ${REC_FROM_SQL} ${baseWhere}`,
+        )
+        .bind(...baseParams)
+        .first<Record<string, unknown>>(),
+      db
+        .prepare(
+          `SELECT (CAST(t.year / 10 AS INTEGER) * 10) AS decade,
+                  COUNT(*) AS count
+           ${REC_FROM_SQL} ${baseWhere} AND t.year IS NOT NULL
+           GROUP BY decade ORDER BY decade DESC`,
+        )
+        .bind(...baseParams)
+        .all<Record<string, unknown>>(),
+      db
+        .prepare(
+          `SELECT j.value AS name, COUNT(*) AS count
+           ${REC_FROM_SQL} JOIN json_each(t.genres) j ${baseWhere}
+             AND j.type = 'text' AND TRIM(j.value) <> ''
+           GROUP BY j.value`,
+        )
+        .bind(...baseParams)
+        .all<Record<string, unknown>>(),
+      db
+        .prepare(
+          `SELECT TRIM(raw_name) AS name, COUNT(*) AS count
+           FROM (
+             SELECT DISTINCT r.title_id AS title_id, j.value AS raw_name
+             ${REC_FROM_SQL}
+             JOIN json_each(r.signals, '$.kp.countries') j
+             ${baseWhere}
+               AND json_type(r.signals, '$.kp.countries') = 'array'
+               AND j.type = 'text'
+           )
+           WHERE TRIM(raw_name) <> ''
+           GROUP BY TRIM(raw_name)`,
+        )
+        .bind(...baseParams)
+        .all<Record<string, unknown>>(),
+    ]);
   const total = Number(totalRow?.n) || 0;
-  const { results } = await db
-    .prepare(
-      `SELECT t.kind AS kind, t.year AS year, t.genres AS genres,
-              r.site_mask AS site_mask,
-              COALESCE(json_extract(r.signals, '$.kp.countries'), '[]') AS countries
-       ${REC_FROM_SQL}
-       WHERE r.user_id = ? AND r.upload_id = ?
-         AND NOT EXISTS (
-           SELECT 1 FROM user_skips s
-           WHERE s.user_id = r.user_id AND s.title_id = r.title_id
-         )`,
-    )
-    .bind(userId, snapshot.uploadId)
-    .all<Record<string, unknown>>();
-  const recommendations: MetaRecommendationRow[] = results.map((row) => ({
-    kind: row.kind,
-    year: row.year,
-    genres: row.genres,
-    countries: parseJson<unknown>(row.countries, []),
-    siteMask: row.site_mask,
-  }));
+  const visible = Number(summaryRow?.visible) || 0;
+  const tvCount = Number(summaryRow?.tv) || 0;
+  const minYear = optionalMetaNumber(summaryRow?.min_year);
+  const maxYear = optionalMetaNumber(summaryRow?.max_year);
+  const decades = (decadeRows.results ?? [])
+    .map((row) => ({
+      decade: Number(row.decade),
+      count: Number(row.count) || 0,
+    }))
+    .filter((entry) => Number.isFinite(entry.decade))
+    .sort((a, b) => b.decade - a.decade);
   const sourceStatuses = Array.isArray(stored?.sourceStatuses)
     ? (stored.sourceStatuses as SourceStatus[])
     : [];
-  return buildMetaData({
-    recommendations,
-    skippedCount: Math.max(0, total - results.length),
+  return {
+    totalRecommendations: visible,
+    skippedCount: Math.max(0, total - visible),
+    kinds: { film: Math.max(0, visible - tvCount), tv: tvCount },
+    ...(minYear !== undefined ? { minYear } : {}),
+    ...(maxYear !== undefined ? { maxYear } : {}),
+    genres: sortCountBreakdown(genreRows.results ?? []),
+    decades,
+    countries: sortCountBreakdown(countryRows.results ?? []),
+    sources: REC_SITES.map((site, index) => ({
+      site,
+      label: REC_SITE_LABELS[site],
+      count: Number(summaryRow?.[`source_${index}`]) || 0,
+    })),
     totalTitles:
       typeof stored?.totalTitles === "number" ? stored.totalTitles : 0,
     totalRatings:
@@ -280,7 +356,7 @@ export async function getActiveMeta(
         ? stored.recommendationsUpdatedAt
         : null,
     sourceStatuses,
-  });
+  };
 }
 
 async function hasActiveRecommendation(

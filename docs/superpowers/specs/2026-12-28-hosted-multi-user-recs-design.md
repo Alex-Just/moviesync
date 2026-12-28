@@ -71,7 +71,7 @@ Browser → https://movies.alexjust.xyz → Clerk Account Portal sign-in/account
 - D1 database `moviesync-recs`, binding `DB`; migrations in `src/hosted/migrations/0001_init.sql`; managed by Wrangler.
 - First deploy is on `<project>.pages.dev`; production custom domain is `movies.alexjust.xyz`.
 - Namecheap records (documented in README/deploy notes):
-  - `CNAME recs → moviesync-recs.pages.dev` (added only after adding the custom domain in Pages).
+  - `CNAME movies → moviesync-recs.pages.dev` (added only after adding the custom domain in Pages).
   - Clerk production domain `movies.alexjust.xyz` CNAMEs from the Clerk Domains page (`clerk.movies`, `accounts.movies`, `clkmail.movies`, `clk._domainkey.movies`, `clk2._domainkey.movies`; exact targets are instance-specific). Existing MX/apex records stay untouched.
 - Environment/config:
   - `DB` D1 binding.
@@ -211,7 +211,7 @@ The existing static files remain the UI; hosted mode is detected via `/api/confi
 
 1. Implement + tests on a feature branch; open PR (do not merge until reviewed).
 2. Create Cloudflare Pages project `moviesync-recs` and D1 `moviesync-recs`; apply migration; set env/secrets; deploy to `*.pages.dev`.
-3. Add custom domain `movies.alexjust.xyz` to Pages; add Namecheap CNAME `recs → moviesync-recs.pages.dev`; verify HTTPS.
+3. Add custom domain `movies.alexjust.xyz` to Pages; add Namecheap CNAME `movies → moviesync-recs.pages.dev`; verify HTTPS.
 4. Create Clerk production instance with primary domain `movies.alexjust.xyz`; add Clerk's Namecheap CNAMEs; set production keys/secrets; redeploy. Add the Clerk webhook endpoint `https://movies.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; store its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET`.
 5. Run a real sync from local `recs.sqlite3` (after accepting the in-app sync disclosure/consent), verify picks/filters/skips/profile/account isolation, sign-out, token revoke, delete synced data, webhook cleanup, and security headers on the live domain.
 6. If Cloudflare/Clerk account access isn't available in this environment, stop after code/tests and hand over exact commands/records to the user; no fake deployment claims.

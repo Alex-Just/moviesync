@@ -664,7 +664,7 @@ git commit -m "feat: add hosted sync panel with consent and token management"
   4. `npx wrangler pages project create moviesync-recs --production-branch main` (once).
   5. Set secrets/vars: `CLERK_PUBLISHABLE_KEY` (Pages secret/var), `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEBHOOK_SIGNING_SECRET` via `wrangler pages secret put` (and `APP_ORIGIN`/`CLERK_ACCOUNTS_URL`/`CLERK_FRONTEND_API` from `wrangler.toml`).
   6. `npm run hosted:deploy`.
-  7. Pages dashboard → Custom domains → add `movies.alexjust.xyz`; add Namecheap CNAME `recs` → `moviesync-recs.pages.dev` (after adding custom domain). Do not change nameservers/MX.
+  7. Pages dashboard → Custom domains → add `movies.alexjust.xyz`; add Namecheap CNAME `movies` → `moviesync-recs.pages.dev` (after adding custom domain). Do not change nameservers/MX.
   8. Clerk production instance primary domain `movies.alexjust.xyz`; add the five Namecheap CNAMEs from Clerk Domains page (`clerk.movies` → `frontend-api.clerk.services`, `accounts.movies` → `accounts.clerk.services`, `clkmail.movies` + `clk._domainkey.movies` + `clk2._domainkey.movies` targets exactly as shown by Clerk, instance-specific).
   9. Clerk webhook `https://movies.alexjust.xyz/api/webhooks/clerk` subscribed to `user.deleted`; copy signing secret to `CLERK_WEBHOOK_SIGNING_SECRET`; redeploy.
   10. Update `src/recs/web/_headers` / env if using a different domain or dev FAPI; smoke test sign-in, consent+token, `moviesync recs push`, filters, skip/unskip, webhook/delete.

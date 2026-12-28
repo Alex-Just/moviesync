@@ -263,6 +263,8 @@ let hostedConfig = null;
 let clerk = null;
 let currentUser = null;
 let currentAccount = null;
+let hostedAuthGeneration = 0;
+let requiredConsentVersion = 1;
 let eventsBound = false;
 let suppressCriteriaSave = false;
 let criteriaDirty = false;
@@ -1237,7 +1239,10 @@ function goToPage(page) {
 /* ---------- Meta / header ---------- */
 
 async function loadMeta() {
-  meta = await apiGet("/api/meta");
+  const generation = hostedAuthGeneration;
+  const nextMeta = await apiGet("/api/meta");
+  if (generation !== hostedAuthGeneration) return;
+  meta = nextMeta;
   renderMeta();
 }
 
@@ -1693,11 +1698,14 @@ async function loadRecommendations() {
     els.pagination.hidden = true;
     renderSkeletons(12);
   }
+  const generation = hostedAuthGeneration;
   try {
     const data = await apiGet(
       `/api/recommendations?${apiParamsFromState().toString()}`,
     );
-    if (requestId !== activeRequest) return;
+    if (requestId !== activeRequest || generation !== hostedAuthGeneration) {
+      return;
+    }
     if (data.items.length === 0 && data.total > 0 && state.page > 1) {
       state.page = Math.max(1, Math.ceil(data.total / data.limit));
       syncUrl("replace");
@@ -1707,7 +1715,9 @@ async function loadRecommendations() {
     currentPage = data;
     renderResults(data);
   } catch (error) {
-    if (requestId !== activeRequest) return;
+    if (requestId !== activeRequest || generation !== hostedAuthGeneration) {
+      return;
+    }
     els.cards.classList.remove("is-loading");
     els.cards.setAttribute("aria-busy", "false");
     if (!currentPage) {
@@ -2409,16 +2419,20 @@ function showProfileError(message) {
 async function loadProfile() {
   els.profileError.hidden = true;
   if (hostedMode) void loadHostedSyncPanel();
+  const generation = hostedAuthGeneration;
   try {
     const [profileData, metadata] = await Promise.all([
       apiGet("/api/profile"),
       apiGet("/api/meta"),
     ]);
+    if (generation !== hostedAuthGeneration) return;
     meta = metadata;
     renderMeta();
     renderProfile(profileData);
   } catch (error) {
-    showProfileError(errorMessage(error));
+    if (generation === hostedAuthGeneration) {
+      showProfileError(errorMessage(error));
+    }
   }
 }
 
@@ -2466,17 +2480,24 @@ function renderSkipped(data) {
 
 async function loadSkipped() {
   if (state.view !== "skipped") return;
+  const generation = hostedAuthGeneration;
   els.skippedError.hidden = true;
   els.skippedCards.setAttribute("aria-busy", "true");
   try {
     const data = await apiGet("/api/skipped");
-    if (state.view !== "skipped") return;
+    if (state.view !== "skipped" || generation !== hostedAuthGeneration) {
+      return;
+    }
     renderSkipped(data);
   } catch (error) {
-    if (state.view !== "skipped") return;
+    if (state.view !== "skipped" || generation !== hostedAuthGeneration) {
+      return;
+    }
     showSkippedError(errorMessage(error));
   } finally {
-    els.skippedCards.setAttribute("aria-busy", "false");
+    if (generation === hostedAuthGeneration) {
+      els.skippedCards.setAttribute("aria-busy", "false");
+    }
   }
 }
 
@@ -2880,6 +2901,8 @@ function updateAccountLinks() {
 }
 
 function showSignedOutView(message) {
+  hostedAuthGeneration += 1;
+  activeRequest += 1;
   if (els.shell) els.shell.classList.add("is-signed-out");
   if (els.signedOutView) els.signedOutView.hidden = false;
   if (els.accountBar) els.accountBar.hidden = true;
@@ -2887,6 +2910,8 @@ function showSignedOutView(message) {
   if (els.picksView) els.picksView.classList.remove("is-onboarding");
   if (els.syncSection) els.syncSection.hidden = true;
   if (els.deleteDataDialog?.open) els.deleteDataDialog.close();
+  if (els.detailDialog?.open) els.detailDialog.close();
+  if (els.detailBody) els.detailBody.replaceChildren();
   if (els.signedOutMessage) {
     els.signedOutMessage.textContent =
       message ||
@@ -2900,9 +2925,27 @@ function showSignedOutView(message) {
   criteriaDirty = false;
   pendingCriteria = null;
   window.clearTimeout(criteriaSaveTimer);
+  hideTokenReveal();
+  clearTokenError();
+  if (els.tokenList) els.tokenList.replaceChildren();
+  if (els.tokenLabel) els.tokenLabel.value = "";
+  if (els.syncConsent) els.syncConsent.checked = false;
+  if (els.syncStatus) els.syncStatus.textContent = "";
+  if (els.profileRefreshNote) els.profileRefreshNote.textContent = "";
+  for (const container of [
+    els.profileStats,
+    els.profileSites,
+    els.profileKinds,
+    els.profileDistribution,
+    els.profileDecades,
+    els.profileStatuses,
+  ]) {
+    container?.replaceChildren();
+  }
   if (els.cards) els.cards.replaceChildren();
   if (els.skippedCards) els.skippedCards.replaceChildren();
   if (els.pagination) els.pagination.replaceChildren();
+  setSkippedBadge(0);
 }
 
 function renderAccountBar() {
@@ -2921,11 +2964,29 @@ function showSignedInShell() {
   applyHostedCopy();
 }
 
+function trackConsentVersion(account) {
+  if (
+    account &&
+    typeof account.requiredConsentVersion === "number" &&
+    Number.isFinite(account.requiredConsentVersion)
+  ) {
+    requiredConsentVersion = account.requiredConsentVersion;
+  }
+}
+
 async function refreshHostedAccount() {
   if (!hostedMode) return null;
+  const generation = hostedAuthGeneration;
   try {
     const me = await apiGet("/api/me");
+    if (
+      generation !== hostedAuthGeneration ||
+      els.shell?.classList.contains("is-signed-out")
+    ) {
+      return null;
+    }
     currentAccount = me;
+    trackConsentVersion(me);
     if (me.user) currentUser = me.user;
     renderAccountBar();
     applyOnboardingState();
@@ -2944,7 +3005,13 @@ function renderSyncStatus(account) {
 
 function renderConsentRow(account) {
   if (!els.syncConsentRow || !els.syncConsent) return;
-  const needsConsent = !account.syncConsentAt;
+  trackConsentVersion(account);
+  const version =
+    typeof account.requiredConsentVersion === "number"
+      ? account.requiredConsentVersion
+      : requiredConsentVersion;
+  const needsConsent =
+    !account.syncConsentAt || account.consentVersion !== version;
   els.syncConsentRow.hidden = !needsConsent;
   els.syncConsent.disabled = !needsConsent;
 }
@@ -3021,18 +3088,35 @@ function showTokenReveal(token) {
 
 async function loadHostedSyncPanel() {
   if (!hostedMode) return;
+  const generation = hostedAuthGeneration;
   try {
     const me = await apiGet("/api/me");
+    if (
+      generation !== hostedAuthGeneration ||
+      els.shell?.classList.contains("is-signed-out")
+    ) {
+      return;
+    }
     currentAccount = me;
+    trackConsentVersion(me);
     if (me.user) currentUser = me.user;
     renderAccountBar();
     applyOnboardingState();
     renderSyncStatus(me);
     renderConsentRow(me);
     const tokensData = await apiGet("/api/me/tokens");
+    if (
+      generation !== hostedAuthGeneration ||
+      els.shell?.classList.contains("is-signed-out")
+    ) {
+      return;
+    }
     renderTokens(tokensData.tokens ?? []);
   } catch (error) {
-    if (!els.shell?.classList.contains("is-signed-out")) {
+    if (
+      generation === hostedAuthGeneration &&
+      !els.shell?.classList.contains("is-signed-out")
+    ) {
       showToast(errorMessage(error));
     }
   }
@@ -3040,6 +3124,7 @@ async function loadHostedSyncPanel() {
 
 async function createHostedToken() {
   if (!hostedMode || !els.tokenForm) return;
+  const generation = hostedAuthGeneration;
   clearTokenError();
   const needsConsent = !els.syncConsentRow.hidden;
   if (needsConsent && !els.syncConsent.checked) {
@@ -3050,16 +3135,22 @@ async function createHostedToken() {
   const label = els.tokenLabel.value.trim();
   const body = {
     ...(label !== "" ? { label } : {}),
-    ...(needsConsent ? { consent: true, consentVersion: 1 } : {}),
+    ...(needsConsent
+      ? { consent: true, consentVersion: requiredConsentVersion }
+      : {}),
   };
   els.createTokenButton.disabled = true;
   try {
     const result = await apiSend("/api/me/tokens", "POST", body);
+    if (generation !== hostedAuthGeneration) return;
     showTokenReveal(result.token);
     els.tokenLabel.value = "";
     await loadHostedSyncPanel();
   } catch (error) {
-    if (!els.shell?.classList.contains("is-signed-out")) {
+    if (
+      generation === hostedAuthGeneration &&
+      !els.shell?.classList.contains("is-signed-out")
+    ) {
       showTokenError(errorMessage(error));
     }
   } finally {
@@ -3069,12 +3160,14 @@ async function createHostedToken() {
 
 async function revokeHostedToken(tokenId) {
   if (!hostedMode || !tokenId) return;
+  const generation = hostedAuthGeneration;
   try {
     await apiSend(`/api/me/tokens/${encodeURIComponent(tokenId)}`, "DELETE");
+    if (generation !== hostedAuthGeneration) return;
     await loadHostedSyncPanel();
-    showToast("Token revoked.");
+    if (generation === hostedAuthGeneration) showToast("Token revoked.");
   } catch (error) {
-    showToast(errorMessage(error));
+    if (generation === hostedAuthGeneration) showToast(errorMessage(error));
   }
 }
 
@@ -3218,6 +3311,7 @@ async function bootHosted() {
     return;
   }
   currentAccount = me;
+  trackConsentVersion(me);
   currentUser = me.user || {
     id: clerk.user.id,
     email: clerk.user.primaryEmailAddress?.emailAddress ?? undefined,

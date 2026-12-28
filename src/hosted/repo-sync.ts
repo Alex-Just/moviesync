@@ -1,10 +1,25 @@
 import { genresText } from "../recs/query.ts";
 import { siteMaskForSignals } from "../recs/records.ts";
-import type { SnapshotCounts, SnapshotManifest } from "../recs/snapshot.ts";
+import {
+  SNAPSHOT_LIMITS,
+  type SnapshotCounts,
+  type SnapshotManifest,
+} from "../recs/snapshot.ts";
 import type { ValidatedSnapshotBatch } from "../recs/snapshot-validate.ts";
 import type { D1Database, D1PreparedStatement } from "./d1.ts";
 import { HttpError } from "./errors.ts";
 import { ensureAccount, getAccount } from "./repo-accounts.ts";
+
+const STAGING_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+const STAGING_OPEN_ERROR = "UPLOAD_NOT_STAGING";
+const STAGING_LIMIT_ERROR = "STAGING_LIMIT_EXCEEDED";
+
+function stagingErrorCode(error: unknown): "open" | "limit" | null {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes(STAGING_OPEN_ERROR)) return "open";
+  if (message.includes(STAGING_LIMIT_ERROR)) return "limit";
+  return null;
+}
 
 export interface UploadRow {
   userId: string;
@@ -58,7 +73,15 @@ export async function startUpload(
 ): Promise<{ uploadId: string }> {
   await ensureAccount(db, userId, now);
   const uploadId = crypto.randomUUID();
+  const staleCutoff = new Date(
+    Date.parse(now) - STAGING_UPLOAD_TTL_MS,
+  ).toISOString();
   await db.batch([
+    db
+      .prepare(
+        "DELETE FROM uploads WHERE committed_at IS NULL AND created_at < ?",
+      )
+      .bind(staleCutoff),
     db
       .prepare(
         `DELETE FROM uploads
@@ -103,15 +126,35 @@ function recommendationStatements(
 ): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [];
   const titleStatement = db.prepare(
-    `INSERT OR REPLACE INTO user_titles(user_id, upload_id, id, imdb_id, title,
+    `INSERT INTO user_titles(user_id, upload_id, id, imdb_id, title,
       original_title, year, kind, genres, plot, poster_url, runtime)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, upload_id, id) DO UPDATE SET
+       imdb_id = excluded.imdb_id,
+       title = excluded.title,
+       original_title = excluded.original_title,
+       year = excluded.year,
+       kind = excluded.kind,
+       genres = excluded.genres,
+       plot = excluded.plot,
+       poster_url = excluded.poster_url,
+       runtime = excluded.runtime`,
   );
   const recStatement = db.prepare(
-    `INSERT OR REPLACE INTO user_recommendations(user_id, upload_id, title_id,
+    `INSERT INTO user_recommendations(user_id, upload_id, title_id,
       rank_score, score, base_score, quality, source_count, site_mask, genres_text,
       signals, updated_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, upload_id, title_id) DO UPDATE SET
+       rank_score = excluded.rank_score,
+       score = excluded.score,
+       base_score = excluded.base_score,
+       quality = excluded.quality,
+       source_count = excluded.source_count,
+       site_mask = excluded.site_mask,
+       genres_text = excluded.genres_text,
+       signals = excluded.signals,
+       updated_at = excluded.updated_at`,
   );
   for (const record of batch.items) {
     const title = record.title;
@@ -163,14 +206,43 @@ export async function addUploadBatch(
   }
   if (batch.items.length === 0) return;
 
+  const batchBytes = new TextEncoder().encode(JSON.stringify(batch)).byteLength;
+  const reserved = await db
+    .prepare(
+      `UPDATE uploads
+       SET staged_bytes = staged_bytes + ?
+       WHERE user_id = ? AND upload_id = ? AND committed_at IS NULL
+         AND staged_bytes + ? <= ?`,
+    )
+    .bind(
+      batchBytes,
+      userId,
+      uploadId,
+      batchBytes,
+      SNAPSHOT_LIMITS.maxStagedBytes,
+    )
+    .run();
+  if (Number(reserved.meta?.changes ?? 0) === 0) {
+    const latest = await getUpload(db, userId, uploadId);
+    if (!latest) throw new HttpError(404, "Upload not found");
+    if (latest.committedAt !== null) {
+      throw new HttpError(409, "Upload already committed");
+    }
+    throw new HttpError(409, "Upload staging limit exceeded");
+  }
+
   let statements: D1PreparedStatement[];
   if (batch.kind === "recommendations") {
     statements = recommendationStatements(db, userId, uploadId, batch);
   } else if (batch.kind === "ratings") {
     const statement = db.prepare(
-      `INSERT OR REPLACE INTO user_ratings(user_id, upload_id, title_id, site,
+      `INSERT INTO user_ratings(user_id, upload_id, title_id, site,
         raw_value, normalized, observed_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?)`,
+       VALUES(?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, upload_id, title_id, site) DO UPDATE SET
+         raw_value = excluded.raw_value,
+         normalized = excluded.normalized,
+         observed_at = excluded.observed_at`,
     );
     statements = batch.items.map((item) =>
       statement.bind(
@@ -185,14 +257,38 @@ export async function addUploadBatch(
     );
   } else {
     const statement = db.prepare(
-      `INSERT OR REPLACE INTO upload_skips(user_id, upload_id, title_id, skipped_at)
-       VALUES(?, ?, ?, ?)`,
+      `INSERT INTO upload_skips(user_id, upload_id, title_id, skipped_at)
+       VALUES(?, ?, ?, ?)
+       ON CONFLICT(user_id, upload_id, title_id) DO UPDATE SET
+         skipped_at = excluded.skipped_at`,
     );
     statements = batch.items.map((item) =>
       statement.bind(userId, uploadId, item.titleId, item.skippedAt),
     );
   }
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const code = stagingErrorCode(error);
+    if (code === "limit") {
+      await db
+        .prepare(
+          `UPDATE uploads
+           SET staged_bytes = MAX(0, staged_bytes - ?)
+           WHERE user_id = ? AND upload_id = ? AND committed_at IS NULL`,
+        )
+        .bind(batchBytes, userId, uploadId)
+        .run()
+        .catch(() => undefined);
+      throw new HttpError(409, "Upload exceeds manifest limits");
+    }
+    if (code === "open") {
+      const latest = await getUpload(db, userId, uploadId);
+      if (!latest) throw new HttpError(404, "Upload not found");
+      throw new HttpError(409, "Upload already committed");
+    }
+    throw error;
+  }
 }
 
 async function countForUpload(

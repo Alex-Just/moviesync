@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { RecsStore } from "../src/recs/db.ts";
 import {
+  DEFAULT_RECS_SERVER,
   normalizeRecsServerUrl,
   pushRecsSnapshot,
   runRecsPush,
@@ -17,6 +18,14 @@ import {
 } from "../src/recs/snapshot.ts";
 import { SnapshotValidationError } from "../src/recs/snapshot-validate.ts";
 import type { RecommendationRecord, RecSignals } from "../src/recs/types.ts";
+
+test("default hosted recs server is movies.alexjust.xyz", () => {
+  assert.equal(DEFAULT_RECS_SERVER, "https://movies.alexjust.xyz");
+  assert.equal(
+    normalizeRecsServerUrl(DEFAULT_RECS_SERVER),
+    DEFAULT_RECS_SERVER,
+  );
+});
 
 interface CapturedRequest {
   url: string;
@@ -338,12 +347,12 @@ test("pushRecsSnapshot fails immediately on non-retryable errors without leaking
 test("pushRecsSnapshot splits batches by encoded byte budget including Cyrillic", async () => {
   const snapshot = makeSnapshot(0, 0, 0);
   const file = snapshot.manifest;
-  file.counts.recommendations = 8;
-  for (let index = 0; index < 8; index += 1) {
+  file.counts.recommendations = 12;
+  for (let index = 0; index < 12; index += 1) {
     const rec = makeRec(index);
-    rec.title.plot = "Ж".repeat(8000);
+    rec.title.plot = "Ж".repeat(10000);
     rec.signals = {
-      imdb: { description: "d".repeat(30_000) },
+      imdb: { description: "d".repeat(6000) },
     } as unknown as RecSignals;
     snapshot.recommendations.push(rec);
   }
@@ -369,7 +378,7 @@ test("pushRecsSnapshot splits batches by encoded byte budget including Cyrillic"
     );
     total += (batch.body as { items: unknown[] }).items.length;
   }
-  assert.equal(total, 8);
+  assert.equal(total, 12);
 });
 
 test("pushRecsSnapshot validates locally before making any request", async () => {

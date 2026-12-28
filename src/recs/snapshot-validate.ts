@@ -302,6 +302,60 @@ function parseTitle(value: unknown, index: number): RecTitleMeta {
   return meta;
 }
 
+const SIGNAL_KEYS = new Set(["ml", "cr", "kp", "imdb", "ms", "lb"]);
+const SIGNAL_STRING_ARRAYS = [
+  ["ml", "genres", 50, 60],
+  ["imdb", "genres", 50, 60],
+  ["ms", "genres", 50, 60],
+  ["kp", "countries", 50, 120],
+] as const;
+const MAX_LB_HITS = 100;
+
+function requireSignalsShape(value: unknown, name: string): RecSignals {
+  const raw = requireObject(value, name);
+  for (const key of Object.keys(raw)) {
+    if (!SIGNAL_KEYS.has(key)) fail(`${name}.${key} is not supported`);
+  }
+  for (const [key, signal] of Object.entries(raw)) {
+    requireObject(signal, `${name}.${key}`);
+  }
+  const signals = cloneJson<RecSignals>(
+    raw,
+    name,
+    SNAPSHOT_LIMITS.maxSignalsBytes,
+  );
+  const record = signals as Record<string, Record<string, unknown>>;
+  for (const [site, field, maxItems, maxLength] of SIGNAL_STRING_ARRAYS) {
+    const entries = record[site]?.[field];
+    if (entries === undefined) continue;
+    const path = `${name}.${site}.${field}`;
+    if (!Array.isArray(entries)) fail(`${path} must be an array`);
+    if (entries.length > maxItems) {
+      fail(`${path} must have at most ${maxItems} items`);
+    }
+    entries.forEach((entry, index) => {
+      if (typeof entry !== "string") {
+        fail(`${path}[${index}] must be a string`);
+      }
+      if (entry.length > maxLength) {
+        fail(`${path}[${index}] must be at most ${maxLength} characters`);
+      }
+    });
+  }
+  const hits = record.lb?.hits;
+  if (hits !== undefined) {
+    const path = `${name}.lb.hits`;
+    if (!Array.isArray(hits)) fail(`${path} must be an array`);
+    if (hits.length > MAX_LB_HITS) {
+      fail(`${path} must have at most ${MAX_LB_HITS} items`);
+    }
+    hits.forEach((hit, index) => {
+      requireObject(hit, `${path}[${index}]`);
+    });
+  }
+  return signals;
+}
+
 function parseRecommendationItem(
   value: unknown,
   index: number,
@@ -309,11 +363,7 @@ function parseRecommendationItem(
   const name = `recommendations[${index}]`;
   const item = requireObject(value, name);
   const title = parseTitle(item.title, index);
-  const signals = cloneJson<RecSignals>(
-    requireObject(item.signals, `${name}.signals`),
-    `${name}.signals`,
-    65_536,
-  );
+  const signals = requireSignalsShape(item.signals, `${name}.signals`);
   const record: RecommendationRecord = {
     title,
     signals,

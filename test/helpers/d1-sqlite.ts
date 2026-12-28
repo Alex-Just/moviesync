@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -7,9 +7,9 @@ import type {
   D1Value,
 } from "../../src/hosted/d1.ts";
 
-const MIGRATION_PATH = path.resolve(
+const MIGRATIONS_DIR = path.resolve(
   import.meta.dirname,
-  "../../src/hosted/migrations/0001_init.sql",
+  "../../src/hosted/migrations",
 );
 
 class SqliteStatement implements D1PreparedStatement {
@@ -60,7 +60,11 @@ export interface TestDb {
 export function createTestDb(): TestDb {
   const raw = new DatabaseSync(":memory:");
   raw.exec("PRAGMA foreign_keys = ON");
-  raw.exec(readFileSync(MIGRATION_PATH, "utf8"));
+  for (const file of readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
+    raw.exec(readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
+  }
 
   const db: D1Database = {
     prepare(sql: string) {

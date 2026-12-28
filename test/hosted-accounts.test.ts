@@ -177,6 +177,8 @@ test("account routes require a valid Clerk bearer token", async () => {
       hasSnapshot: false,
       lastSyncAt: null,
       syncConsentAt: null,
+      consentVersion: null,
+      requiredConsentVersion: 1,
     });
     assert.equal(ctx.sql("SELECT COUNT(*) AS n FROM accounts")[0]!.n, 0);
   } finally {
@@ -618,7 +620,86 @@ test("delete synced data wipes the caller only and enforces mutation guards", as
       hasSnapshot: false,
       lastSyncAt: null,
       syncConsentAt: null,
+      consentVersion: null,
+      requiredConsentVersion: 1,
     });
+  } finally {
+    ctx.close();
+  }
+});
+
+test("consent version changes require re-consent and refresh stored version", async () => {
+  const ctx = createHostedTestApp({ now: () => new Date(NOW) });
+  try {
+    const headers = clerkHeaders("alice");
+    const initial = await hostedRequest(ctx.app, ctx.env, "/api/me/tokens", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Initial",
+        consent: true,
+        consentVersion: 1,
+      }),
+    });
+    assert.equal(initial.status, 200);
+    const oldConsentAt = "2026-01-01T00:00:00.000Z";
+    await ctx.db.db
+      .prepare(
+        "UPDATE accounts SET consent_version = 0, sync_consent_at = ? WHERE user_id = ?",
+      )
+      .bind(oldConsentAt, "user_alice")
+      .run();
+
+    const me = await hostedRequest(ctx.app, ctx.env, "/api/me", {
+      headers: { authorization: "Bearer alice" },
+    });
+    const meBody = (await me.json()) as {
+      syncConsentAt: string;
+      consentVersion: number;
+      requiredConsentVersion: number;
+    };
+    assert.equal(meBody.syncConsentAt, oldConsentAt);
+    assert.equal(meBody.consentVersion, 0);
+    assert.equal(meBody.requiredConsentVersion, 1);
+
+    const missing = await hostedRequest(ctx.app, ctx.env, "/api/me/tokens", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ label: "No consent" }),
+    });
+    assert.equal(missing.status, 400);
+    const wrongVersion = await hostedRequest(
+      ctx.app,
+      ctx.env,
+      "/api/me/tokens",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          label: "Old version",
+          consent: true,
+          consentVersion: 2,
+        }),
+      },
+    );
+    assert.equal(wrongVersion.status, 400);
+
+    const reconsent = await hostedRequest(ctx.app, ctx.env, "/api/me/tokens", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Reconsented",
+        consent: true,
+        consentVersion: 1,
+      }),
+    });
+    assert.equal(reconsent.status, 200);
+    const account = ctx.sql(
+      "SELECT sync_consent_at, consent_version FROM accounts WHERE user_id = ?",
+      ["user_alice"],
+    )[0]!;
+    assert.equal(account.sync_consent_at, NOW);
+    assert.equal(account.consent_version, 1);
   } finally {
     ctx.close();
   }
