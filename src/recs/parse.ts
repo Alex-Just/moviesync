@@ -566,10 +566,15 @@ export function findCritickerPsi(
   }[],
   title: string,
   year: number | undefined,
+  aliases: string[] = [],
 ): (typeof rows)[number] | undefined {
-  const wanted = normalizeTitle(title);
-  if (!wanted) return undefined;
-  const sameTitle = rows.filter((row) => normalizeTitle(row.title) === wanted);
+  const wanted = new Set(
+    [title, ...aliases]
+      .map((value) => normalizeTitle(value))
+      .filter((value) => value !== ""),
+  );
+  if (wanted.size === 0) return undefined;
+  const sameTitle = rows.filter((row) => wanted.has(normalizeTitle(row.title)));
   if (sameTitle.length === 0) return undefined;
   if (year === undefined) return sameTitle[0];
   const exact = sameTitle.find((row) => row.year === year);

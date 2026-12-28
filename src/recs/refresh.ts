@@ -411,6 +411,7 @@ export async function runRecsRefresh(
         target.query,
         target.candidate.year,
         target.candidate.kind,
+        target.candidate.aliases,
       ),
     apply: applyCritickerLookup,
     delayAfterFetchMs: 450,

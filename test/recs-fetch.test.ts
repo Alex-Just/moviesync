@@ -821,6 +821,29 @@ test("critickerLookup parses PSI search results and distinguishes misses from br
     );
     assert.match(urls[2]!, /type=tv&search=Planet%20Earth$/);
 
+    body = `<div class="sr_results_div"><div class='titlerow'>
+      <div class='titlerow_name'><a href='https://www.criticker.com/tv/Demon-Slayer/'>Demon Slayer: Kimetsu no Yaiba (2019)</a></div>
+      <div class='psipsi'>92</div>
+    </div></div>`;
+    assert.deepEqual(
+      await fetchers.critickerLookup("Demon Slayer", 2019, "tv"),
+      { found: false },
+    );
+    assert.deepEqual(
+      await fetchers.critickerLookup("Demon Slayer", 2019, "tv", [
+        "Demon Slayer",
+        "Demon Slayer: Kimetsu no Yaiba",
+      ]),
+      {
+        found: true,
+        psi: 92,
+        url: "https://www.criticker.com/tv/Demon-Slayer/",
+        matchedTitle: "Demon Slayer: Kimetsu no Yaiba",
+        kind: "tv",
+        matchedYear: 2019,
+      },
+    );
+
     body = "<html><body>No results found for that search.</body></html>";
     assert.deepEqual(await fetchers.critickerLookup("Missing", 2000), {
       found: false,

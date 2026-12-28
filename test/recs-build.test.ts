@@ -414,9 +414,9 @@ test("candidateLookupQuery prefers original Latin titles and lookup keys are sta
   assert.equal(candidateLookupQuery(earth), "Planet Earth");
   assert.equal(
     critickerLookupKey("Planet Earth", 2006),
-    "criticker:planet earth|2006",
+    "criticker:v2:planet earth|2006",
   );
-  assert.equal(critickerLookupKey("Heat", undefined), "criticker:heat|");
+  assert.equal(critickerLookupKey("Heat", undefined), "criticker:v2:heat|");
   assert.equal(
     movielensLookupKey("Heat", 1995, "tt0113277"),
     "movielens:imdb:tt0113277",
@@ -515,9 +515,9 @@ test("selectLookupTargets picks bounded overall and recent targets and skips exi
     cr.map((target) => target.candidate.key),
     ["beta", "iota", "alpha"],
   );
-  assert.equal(cr[0]!.cacheKey, "criticker:beta|1990");
-  assert.equal(cr[1]!.cacheKey, "criticker:iota|2024");
-  assert.equal(cr[2]!.cacheKey, "criticker:alpha|2024");
+  assert.equal(cr[0]!.cacheKey, "criticker:v2:beta|1990");
+  assert.equal(cr[1]!.cacheKey, "criticker:v2:iota|2024");
+  assert.equal(cr[2]!.cacheKey, "criticker:v2:alpha|2024");
   assert.ok(cr[0]!.preliminary > cr[1]!.preliminary);
 
   const mlTargets = selectLookupTargets(candidates, "movielens", {

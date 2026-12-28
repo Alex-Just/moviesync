@@ -422,7 +422,8 @@ export interface LookupTarget {
 }
 
 export function critickerLookupKey(query: string, year?: number): string {
-  return `criticker:${normalizeTitle(query)}|${year ?? ""}`;
+  // v2 retries misses cached before lookup matched candidate title aliases.
+  return `criticker:v2:${normalizeTitle(query)}|${year ?? ""}`;
 }
 
 export function movielensLookupKey(

@@ -1884,6 +1884,29 @@ function justwatchUrlFor(title) {
   return `https://www.justwatch.com/us/search?q=${encodeURIComponent(query)}`;
 }
 
+function critickerSearchUrlFor(title) {
+  const rawTitles = [title.originalTitle, title.title]
+    .filter((value) => typeof value === "string")
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
+  if (rawTitles.length === 0) return undefined;
+  let query = rawTitles[0];
+  for (const raw of rawTitles) {
+    const normalized = raw
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+    if (/[a-z]/.test(normalized)) {
+      query = raw;
+      break;
+    }
+  }
+  const type = title.kind === "tv" ? "tv" : "films";
+  return `https://www.criticker.com/?type=${type}&search=${encodeURIComponent(query)}`;
+}
+
 function buildDetailLinks(title, signals) {
   const links = [];
   const seen = new Set();
@@ -1901,7 +1924,7 @@ function buildDetailLinks(title, signals) {
       "MovieLens",
       signals.ml.url ?? `https://movielens.org/movies/${signals.ml.movieId}`,
     );
-  if (signals.cr) add("Criticker", signals.cr.url);
+  add("Criticker", signals.cr?.url ?? critickerSearchUrlFor(title));
   if (signals.kp) add("Kinopoisk", signals.kp.url);
   if (signals.ms) add("MyShows", signals.ms.url);
   if (signals.lb) add("Letterboxd", signals.lb.url);

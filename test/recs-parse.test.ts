@@ -378,6 +378,33 @@ test("parseCritickerSearchPsiHtml and findCritickerPsi match titles and years fa
   assert.equal(findCritickerPsi(rows, "   ", 2023), undefined);
 });
 
+test("findCritickerPsi matches candidate aliases when Criticker uses another title", () => {
+  const rows = [
+    {
+      title: "Demon Slayer: Kimetsu no Yaiba",
+      year: 2019,
+      psi: 92,
+      link: "https://www.criticker.com/tv/Demon-Slayer/",
+      kind: "tv" as const,
+    },
+    {
+      title: "Demon Slayer: Kimetsu no Yaiba",
+      year: 2024,
+      psi: 50,
+      link: "https://www.criticker.com/tv/Demon-Slayer-2024/",
+      kind: "tv" as const,
+    },
+  ];
+  assert.equal(findCritickerPsi(rows, "Demon Slayer", 2019), undefined);
+  assert.equal(
+    findCritickerPsi(rows, "Demon Slayer", 2019, [
+      "Demon Slayer",
+      "Demon Slayer: Kimetsu no Yaiba",
+    ])?.link,
+    rows[0]!.link,
+  );
+});
+
 test("parseCritickerListingPsiHtml extracts title cards with PSI, kind and poster", () => {
   const html = `
   <div class='titlegrid_list titlelist_items'>

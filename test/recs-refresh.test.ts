@@ -362,6 +362,7 @@ interface FakeHarness {
     query: string,
     year: number | undefined,
     kind?: RecKind,
+    aliases?: string[],
   ) => CrLookupResult;
   mlLookup: (
     query: string,
@@ -370,7 +371,12 @@ interface FakeHarness {
   ) => MlLookupResult;
   calls: {
     feeds: Record<FeedKey, number>;
-    cr: [string, number | undefined, RecKind | undefined][];
+    cr: [
+      string,
+      number | undefined,
+      RecKind | undefined,
+      string[] | undefined,
+    ][];
     ml: [string, number | undefined, string | undefined][];
     seeds: LetterboxdSeed[][];
   };
@@ -471,9 +477,9 @@ function makeHarness(): FakeHarness {
           calls.seeds.push(seeds);
           return feedItems("letterboxd");
         },
-        critickerLookup: async (query, year, kind) => {
-          calls.cr.push([query, year, kind]);
-          return harness.crLookup(query, year, kind);
+        critickerLookup: async (query, year, kind, aliases) => {
+          calls.cr.push([query, year, kind, aliases]);
+          return harness.crLookup(query, year, kind, aliases);
         },
         movielensLookup: async (query, year, imdbId) => {
           calls.ml.push([query, year, imdbId]);
@@ -727,6 +733,8 @@ test("runRecsRefresh refreshes ratings and feeds, enriches via cached lookups, e
     assert.equal(report.lookups.criticker.cached, 0);
     assert.equal(report.lookups.criticker.hits, 1);
     assert.equal(report.lookups.criticker.error, undefined);
+    const heatLookupCall = harness.calls.cr.find(([query]) => query === "Heat");
+    assert.ok(heatLookupCall?.[3]?.includes("Heat"));
     assert.equal(report.lookups.movielens.targets, 1);
     assert.equal(report.lookups.movielens.fetched, 1);
     assert.equal(report.lookups.movielens.hits, 1);
