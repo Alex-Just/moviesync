@@ -403,9 +403,9 @@ export async function runRecsRefresh(
   progress("Enriching candidates with cached lookups…");
   const critickerStats = await runLookupPhase<CrLookupResult>({
     site: "criticker",
-    overall: limits.critickerOverall ?? 36,
-    recent: limits.critickerRecent ?? 20,
-    fetchBudget: limits.critickerFetch ?? 40,
+    overall: limits.critickerOverall ?? 108,
+    recent: limits.critickerRecent ?? 60,
+    fetchBudget: limits.critickerFetch ?? 120,
     fetchOne: (target) =>
       fetchers.critickerLookup(
         target.query,
@@ -418,9 +418,9 @@ export async function runRecsRefresh(
   });
   const movielensStats = await runLookupPhase<MlLookupResult>({
     site: "movielens",
-    overall: limits.movielensOverall ?? 30,
-    recent: limits.movielensRecent ?? 18,
-    fetchBudget: limits.movielensFetch ?? 30,
+    overall: limits.movielensOverall ?? 90,
+    recent: limits.movielensRecent ?? 54,
+    fetchBudget: limits.movielensFetch ?? 90,
     fetchOne: (target) =>
       fetchers.movielensLookup(
         target.query,

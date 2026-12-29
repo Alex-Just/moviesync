@@ -243,18 +243,19 @@ test("parseKinopoiskRecommendationsHtml returns an empty list on non-listing pag
   );
 });
 
-test("parseImdbTopPicksHtml extracts ordered title anchors and ignores empty/post-12 links", () => {
+test("parseImdbTopPicksHtml extracts ordered title anchors and ignores empty/unrelated links", () => {
   const html = `
     <a class="ipc-poster-card__title" href="/title/tt0113277/?ref_=watch_tpks_t_2_tp_mxtp"><span data-testid="title">Heat</span></a>
     <a class="poster" href="/title/tt0113277/?ref_=watch_tpks_t_2_tp_mxp"><img src="x"></a>
     <a class="ipc-poster-card__title" href="/title/tt0111161/?ref_=watch_tpks_t_1_tp_mxtp"><span>Shawshank &amp; Redemption</span></a>
-    <a href="/title/tt9999999/?ref_=watch_tpks_t_13_tp_mxtp">Too late</a>
+    <a href="/title/tt9999999/?ref_=watch_tpks_t_13_tp_mxtp">Later pick</a>
     <a href="/title/tt0000001/?ref_=watch_tpks_t_3_tp_mxp"></a>
     <a href="/title/tt0000002/?ref_=something_else">Nope</a>
   `;
   assert.deepEqual(parseImdbTopPicksHtml(html), [
     { rank: 1, tt: "tt0111161", title: "Shawshank & Redemption" },
     { rank: 2, tt: "tt0113277", title: "Heat" },
+    { rank: 13, tt: "tt9999999", title: "Later pick" },
   ]);
   assert.deepEqual(parseImdbTopPicksHtml("<html></html>"), []);
 });

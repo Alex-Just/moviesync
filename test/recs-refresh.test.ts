@@ -853,6 +853,45 @@ test("runRecsRefresh refreshes ratings and feeds, enriches via cached lookups, e
   }
 });
 
+test("runRecsRefresh uses expanded default lookup budgets for larger feeds", async () => {
+  const harness = makeHarness();
+  try {
+    harness.feeds.movielens = [
+      ...(harness.feeds.movielens as StoredSourceItem[]),
+      ...Array.from({ length: 50 }, (_, index) =>
+        stored(
+          "movielens",
+          `extra-${index}`,
+          mlItem({
+            movieId: `extra-${index}`,
+            title: `Extra Film ${index}`,
+            year: 2025,
+            imdb: `tt${3000000 + index}`,
+            blend: 8.5,
+          }),
+        ),
+      ),
+    ];
+    harness.feeds.criticker = [
+      ...(harness.feeds.criticker as StoredSourceItem[]),
+      ...Array.from({ length: 40 }, (_, index) =>
+        stored("criticker", `cr-extra-${index}`, {
+          title: `Criticker Only ${index}`,
+          year: 2025,
+          kind: "film",
+          psi: 80,
+          url: `https://www.criticker.com/film/Criticker-Only-${index}/`,
+        } satisfies CrFeedItem),
+      ),
+    ];
+    const report = await harness.run();
+    assert.equal(report.lookups.criticker.fetched > 40, true);
+    assert.equal(report.lookups.movielens.fetched > 30, true);
+  } finally {
+    harness.close();
+  }
+});
+
 test("runRecsRefresh keeps last-good data and records failures when some tasks fail", async () => {
   const harness = makeHarness();
   try {

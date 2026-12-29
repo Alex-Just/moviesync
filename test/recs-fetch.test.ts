@@ -217,8 +217,8 @@ test("movieLensFeed reads frontpage and recent explore pages into unique stored 
       now: () => new Date("2026-06-15T12:00:00.000Z"),
     });
     const items = await fetchers.movieLensFeed();
-    // Frontpage (Shawshank) merged with explore page 1; Goodfellas + 2 more explore + 3 recent pages.
-    assert.equal(items.length, 7);
+    // Frontpage (Shawshank) merged with explore page 1; Goodfellas + 8 more explore + 9 recent pages.
+    assert.equal(items.length, 19);
     const shaw = items.find((item) => item.itemKey === "1");
     assert.ok(shaw);
     assert.equal(shaw.site, "movielens");
@@ -242,14 +242,66 @@ test("movieLensFeed reads frontpage and recent explore pages into unique stored 
     const exploreUrls = seenUrls.filter((url) =>
       url.includes("/api/movies/explore"),
     );
-    assert.equal(exploreUrls.length, 6);
+    assert.equal(exploreUrls.length, 18);
     assert.equal(
       exploreUrls.filter((url) => url.includes("minYear=2021")).length,
-      3,
+      9,
     );
     assert.equal(
       exploreUrls.filter((url) => url.includes("hasRated=no")).length,
-      6,
+      18,
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("movieLensFeed stops explore pagination on an empty later page", async () => {
+  const seenUrls: string[] = [];
+  const restore = mockFetch((url) => {
+    seenUrls.push(url);
+    if (url === "https://movielens.org/api/users/me/frontpage") {
+      return {
+        body: JSON.stringify({
+          data: {
+            listOfSearchResults: [{ title: "top picks", searchResults: [] }],
+          },
+        }),
+      };
+    }
+    const parsed = new URL(url);
+    const page = Number(parsed.searchParams.get("page"));
+    const minYear = parsed.searchParams.get("minYear");
+    if (!minYear && page === 2) {
+      return {
+        body: JSON.stringify({ data: { searchResults: [] } }),
+      };
+    }
+    const movieId = minYear ? 100 + page : 200 + page;
+    return {
+      body: JSON.stringify({
+        data: { searchResults: [mlApiItem(movieId, `Movie ${movieId}`)] },
+      }),
+    };
+  });
+  try {
+    const session = new FakeSession(() => "<html></html>");
+    const fetchers = createRecsFetchers(session.chromeSession(), {
+      sleep: async () => {},
+      now: () => new Date("2026-06-15T12:00:00.000Z"),
+    });
+    const items = await fetchers.movieLensFeed();
+    assert.equal(items.length, 10);
+    const generalPages = seenUrls
+      .filter(
+        (url) =>
+          url.includes("/api/movies/explore") && !url.includes("minYear="),
+      )
+      .map((url) => Number(new URL(url).searchParams.get("page")));
+    assert.deepEqual(generalPages, [1, 2]);
+    assert.equal(
+      seenUrls.filter((url) => url.includes("minYear=2021")).length,
+      9,
     );
   } finally {
     restore();
@@ -351,9 +403,180 @@ test("critickerFeed stores PSI cards and fails on empty pages", async () => {
   }
 });
 
-function kpHtml(title: string): string {
-  return `<a class="base-movie-main-info_link" data-test-id="next-link" href="/film/42/"><span>${title}</span><span>The Original</span><span>, 2024, 1 ч 50 мин</span><span>США • драма</span></a><div>Рейтинг Кинопоиска 8.1</div>`;
+function critickerListing(entries: { id: string; psi: number }[]): string {
+  return `<div class='titlegrid_list'>${entries
+    .map(
+      (entry) => `
+  <div class='titlecard_container criticker_tooltip' data-bs-title='Film ${entry.id} (2020)' data-titlelink='https://www.criticker.com/film/Film-${entry.id}/'>
+    <a class='titlecard' href='https://www.criticker.com/film/Film-${entry.id}/' style='background-image: url(https://www.criticker.com/${entry.id}.webp)'>
+      <div class='psilabel'>PSI</div> <div class='psipsi'>${entry.psi}</div>
+    </a>
+  </div>`,
+    )
+    .join("")}</div>`;
 }
+
+test("critickerFeed paginates unrated pages, dedupes, caps at 180 and keeps earlier pages on later failures", async () => {
+  const urls: string[] = [];
+  let mode: "failure" | "sparse" | "dense" = "failure";
+  let currentPage = 1;
+  const restore = mockFetch((url) => {
+    urls.push(url);
+    const page = Number(new URL(url).searchParams.get("p"));
+    currentPage = page;
+    if (mode === "failure" && page === 2) {
+      return { status: 500, body: "boom" };
+    }
+    if (mode === "dense") {
+      return {
+        body: critickerListing(
+          Array.from({ length: 70 }, (_, index) => ({
+            id: `${page}-${index}`,
+            psi: 100 - index,
+          })),
+        ),
+      };
+    }
+    if (page === 1) {
+      return {
+        body: critickerListing([
+          { id: "a", psi: 100 },
+          { id: "b", psi: 99 },
+        ]),
+      };
+    }
+    if (page === 2) {
+      return {
+        body: critickerListing([
+          { id: "b", psi: 99 },
+          { id: "c", psi: 98 },
+        ]),
+      };
+    }
+    return { body: critickerListing([{ id: "d", psi: 97 }]) };
+  });
+  try {
+    const session = new FakeSession(() => "<html></html>");
+    const fetchers = createRecsFetchers(session.chromeSession(), {
+      sleep: async () => {},
+      now: () => new Date("2026-06-15T12:00:00.000Z"),
+    });
+    const partial = await fetchers.critickerFeed();
+    assert.deepEqual(
+      partial.map((item) => item.itemKey),
+      [
+        "https://www.criticker.com/film/Film-a/",
+        "https://www.criticker.com/film/Film-b/",
+      ],
+    );
+    assert.deepEqual(urls, [
+      "https://www.criticker.com/films/?ratings=unrated&p=1",
+      "https://www.criticker.com/films/?ratings=unrated&p=2",
+    ]);
+
+    urls.length = 0;
+    mode = "sparse";
+    const sparse = await fetchers.critickerFeed();
+    assert.deepEqual(
+      sparse.map((item) => item.itemKey),
+      [
+        "https://www.criticker.com/film/Film-a/",
+        "https://www.criticker.com/film/Film-b/",
+        "https://www.criticker.com/film/Film-c/",
+        "https://www.criticker.com/film/Film-d/",
+      ],
+    );
+    assert.deepEqual(
+      urls.map((url) => new URL(url).searchParams.get("p")),
+      ["1", "2", "3"],
+    );
+
+    urls.length = 0;
+    mode = "dense";
+    const dense = await fetchers.critickerFeed();
+    assert.equal(dense.length, 180);
+    assert.equal(dense[0]?.itemKey, "https://www.criticker.com/film/Film-1-0/");
+    assert.equal(
+      dense[179]?.itemKey,
+      "https://www.criticker.com/film/Film-3-39/",
+    );
+    assert.deepEqual(
+      urls.map((url) => new URL(url).searchParams.get("p")),
+      ["1", "2", "3"],
+    );
+    assert.equal(currentPage, 3);
+  } finally {
+    restore();
+  }
+});
+
+function kpHtml(title: string, kpId = "42"): string {
+  return `<a class="base-movie-main-info_link" data-test-id="next-link" href="/film/${kpId}/"><span>${title}</span><span>The Original</span><span>, 2024, 1 ч 50 мин</span><span>США • драма</span></a><div>Рейтинг Кинопоиска 8.1</div>`;
+}
+
+test("kinopoiskFeed paginates, re-ranks unique cards and keeps earlier pages on later failures", async () => {
+  const urls: string[] = [];
+  let failPage2 = true;
+  const restore = mockFetch((url) => {
+    urls.push(url);
+    if (url === "https://www.kinopoisk.ru/lists/movies/recommendation/") {
+      return { body: kpHtml("First", "101") };
+    }
+    if (
+      url === "https://www.kinopoisk.ru/lists/movies/recommendation/?page=2"
+    ) {
+      return failPage2
+        ? { status: 500, body: "boom" }
+        : { body: kpHtml("Second", "102") };
+    }
+    if (
+      url === "https://www.kinopoisk.ru/lists/movies/recommendation/?page=3"
+    ) {
+      return { status: 404, body: "not found" };
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  });
+  try {
+    const session = new FakeSession(() => "<html></html>");
+    const fetchers = createRecsFetchers(session.chromeSession(), {
+      sleep: async () => {},
+      now: () => new Date("2026-06-15T12:00:00.000Z"),
+    });
+    const partial = await fetchers.kinopoiskFeed();
+    assert.deepEqual(
+      partial.map((item) => [
+        item.itemKey,
+        (item.payload as { rank: number }).rank,
+      ]),
+      [["101", 1]],
+    );
+    assert.deepEqual(urls, [
+      "https://www.kinopoisk.ru/lists/movies/recommendation/",
+      "https://www.kinopoisk.ru/lists/movies/recommendation/?page=2",
+    ]);
+
+    urls.length = 0;
+    failPage2 = false;
+    const items = await fetchers.kinopoiskFeed();
+    assert.deepEqual(
+      items.map((item) => [
+        item.itemKey,
+        (item.payload as { rank: number }).rank,
+      ]),
+      [
+        ["101", 1],
+        ["102", 2],
+      ],
+    );
+    assert.deepEqual(urls, [
+      "https://www.kinopoisk.ru/lists/movies/recommendation/",
+      "https://www.kinopoisk.ru/lists/movies/recommendation/?page=2",
+      "https://www.kinopoisk.ru/lists/movies/recommendation/?page=3",
+    ]);
+  } finally {
+    restore();
+  }
+});
 
 test("kinopoiskFeed parses recommendation cards and rejects empty pages", async () => {
   let body = kpHtml("Оригинал");
@@ -489,6 +712,45 @@ test("imdbFeed waits for rendered top picks and enriches picks from title JSON-L
   }
 });
 
+test("imdbFeed caps top picks at 36 and enriches them in rank order", async () => {
+  const picksHtml = `<html><body>${Array.from({ length: 40 }, (_, index) => {
+    const n = index + 1;
+    const tt = `tt${String(n).padStart(7, "0")}`;
+    return `<a class="title" href="/title/${tt}/?ref_=watch_tpks_t_${n}_tp_mxtp"><span data-testid="title">Title ${n}</span></a>`;
+  }).join("")}</body></html>`;
+  const titleFetches: string[] = [];
+  const restore = mockFetch((url) => {
+    const match = /\/title\/(tt\d+)\//.exec(url);
+    if (!match) throw new Error(`Unexpected URL ${url}`);
+    const tt = match[1]!;
+    titleFetches.push(tt);
+    const n = Number(tt.slice(2));
+    return {
+      body: imdbTitleHtml(`Title ${n}`, "Movie", "2000-01-01", 8),
+    };
+  });
+  try {
+    const session = new FakeSession((url) =>
+      url.includes("top-picks") ? picksHtml : "<html></html>",
+    );
+    const fetchers = createRecsFetchers(session.chromeSession(), {
+      sleep: async () => {},
+      now: () => new Date("2026-06-15T12:00:00.000Z"),
+      imdbPollAttempts: 2,
+    });
+    const items = await fetchers.imdbFeed();
+    assert.equal(items.length, 36);
+    assert.equal(titleFetches.length, 36);
+    assert.equal(items[0]?.itemKey, "tt0000001");
+    const last = items[35];
+    assert.ok(last);
+    assert.equal(last.itemKey, "tt0000036");
+    assert.equal((last.payload as { rank: number }).rank, 36);
+  } finally {
+    restore();
+  }
+});
+
 test("imdbFeed fails when top picks never render or a title request fails", async () => {
   const restore = mockFetch((url) => {
     if (url.includes("/title/tt0113277/")) return { status: 500, body: "boom" };
@@ -553,6 +815,7 @@ test("myshowsFeed obtains a session token, calls recommendation.Get and rejects 
   let sessionResponse: MockResponse = {
     body: JSON.stringify({ token: "session-token" }),
   };
+  let rpcByCount: Record<number, MockResponse> | undefined;
   const restore = mockFetch((url, init) => {
     requests.push({
       url,
@@ -561,7 +824,16 @@ test("myshowsFeed obtains a session token, calls recommendation.Get and rejects 
       body: init.body,
     });
     if (url === "https://en.myshows.me/api/session") return sessionResponse;
-    if (url === "https://en.myshows.me/v3/rpc/") return rpcResponse;
+    if (url === "https://en.myshows.me/v3/rpc/") {
+      if (rpcByCount) {
+        const body = JSON.parse(init.body ?? "{}") as {
+          params?: { count?: number };
+        };
+        const byCount = rpcByCount[body.params?.count ?? -1];
+        if (byCount) return byCount;
+      }
+      return rpcResponse;
+    }
     throw new Error(`Unexpected URL ${url}`);
   });
   try {
@@ -598,9 +870,43 @@ test("myshowsFeed obtains a session token, calls recommendation.Get and rejects 
       jsonrpc: "2.0",
       id: 1,
       method: "recommendation.Get",
-      params: { count: 100 },
+      params: { count: 300 },
     });
 
+    requests.length = 0;
+    rpcByCount = {
+      300: {
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: 400, message: "count too large" },
+        }),
+      },
+      100: {
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: [
+            {
+              percent: 90,
+              show: { id: 51, title: "Fallback Show", year: 2021 },
+            },
+          ],
+        }),
+      },
+    };
+    const fallbackItems = await fetchers.myshowsFeed();
+    assert.equal(fallbackItems.length, 1);
+    assert.equal(fallbackItems[0]?.itemKey, "51");
+    assert.deepEqual(
+      requests
+        .filter((request) => request.url === "https://en.myshows.me/v3/rpc/")
+        .map((request) => JSON.parse(request.body ?? "{}").params),
+      [{ count: 300 }, { count: 100 }],
+    );
+    rpcByCount = undefined;
+
+    requests.length = 0;
     rpcResponse = {
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -614,6 +920,12 @@ test("myshowsFeed obtains a session token, calls recommendation.Get and rejects 
         error instanceof SiteError &&
         error.kind === "auth" &&
         error.message.includes("bad session"),
+    );
+    assert.equal(
+      requests.filter(
+        (request) => request.url === "https://en.myshows.me/v3/rpc/",
+      ).length,
+      1,
     );
 
     rpcResponse = {

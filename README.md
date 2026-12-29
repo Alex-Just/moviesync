@@ -99,15 +99,15 @@ Each refresh runs independent, bounded tasks and keeps the last good data when o
 | Source | Feed used | Enrichment lookup |
 | --- | --- | --- |
 | Ratings (all six sites) | Existing read adapters: Criticker, IMDb, Kinopoisk, Letterboxd, MovieLens, MyShows | — |
-| MovieLens | Frontpage sections plus 3 all-time explore pages and 3 explore pages restricted to `minYear = current year − 5` (`hasRated=no`, sorted by prediction) | Search lookup by IMDb ID or title/year for candidates without a MovieLens signal (cached in `lookup_cache`) |
-| Criticker | Top 60 unrated-film cards carrying PSI on `/films/?ratings=unrated` (retained at most as PSI/lookup seeds unless another direct signal applies) | PSI search lookup (`/?type=films` or `/?type=tv&search=...`) for candidates without PSI, matched by normalized title or candidate alias and year (±1), cached including misses |
-| Kinopoisk | `/lists/movies/recommendation/` (up to 50 cards, including production countries from each card's `Страна • жанр` line) | — |
-| IMDb | Rendered `what-to-watch/top-picks/` links (top 12) plus each title page's JSON-LD metadata | — |
-| MyShows | `recommendation.Get {count: 100}` using the session token obtained in memory from `/api/session` (never stored) | — |
+| MovieLens | Frontpage sections plus up to 9 all-time explore pages and up to 9 explore pages restricted to `minYear = current year − 5` (`hasRated=no`, sorted by prediction; later pages stop on an empty response) | Search lookup by IMDb ID or title/year for candidates without a MovieLens signal (cached in `lookup_cache`) |
+| Criticker | Up to 180 unrated-film cards carrying PSI across `/films/?ratings=unrated&p=1..3` (later pages stop on end/error; retained at most as PSI/lookup seeds unless another direct signal applies) | PSI search lookup (`/?type=films` or `/?type=tv&search=...`) for candidates without PSI, matched by normalized title or candidate alias and year (±1), cached including misses |
+| Kinopoisk | Paginated `/lists/movies/recommendation/?page=N` (50 cards per page, up to 3 pages, including production countries from each card's `Страна • жанр` line; later pages stop on end/error) | — |
+| IMDb | Rendered `what-to-watch/top-picks/` links (top 36) plus each title page's JSON-LD metadata | — |
+| MyShows | `recommendation.Get {count: 300}` using the session token obtained in memory from `/api/session` (never stored), falling back to `{count: 100}` if the larger count is rejected | — |
 | Letterboxd | Similar Films pages for up to 10 of your top-rated (4.5–5★; normally all 5★) favorite films from your Letterboxd ratings, aggregated across favorites; favorites with no Nanocrowd similar-film data are skipped | — |
 
 - Ratings are consolidated by normalized IMDb ID, or by title + year when an IMDb ID is absent, and stored as one title with per-site raw and 1–10 normalized ratings. `rating_history` grows only when a stored rating value changes; failed site reads keep that site's previous ratings and status.
-- Recommendation feed payloads are stored in `source_items` per site and only replaced when that site's task succeeds. Lookup results (`found` hits and misses) are cached in `lookup_cache`; each refresh spends a bounded budget on uncached lookups (Criticker: 36 overall + 20 recent targets, at most 40 fetches; MovieLens: 30 + 18 targets, at most 30 fetches), selecting targets by preliminary score and alternating film/TV when both kinds are available.
+- Recommendation feed payloads are stored in `source_items` per site and only replaced when that site's task succeeds. Lookup results (`found` hits and misses) are cached in `lookup_cache`; each refresh spends a bounded budget on uncached lookups (Criticker: 108 overall + 60 recent targets, at most 120 fetches; MovieLens: 90 + 54 targets, at most 90 fetches), selecting targets by preliminary score and alternating film/TV when both kinds are available.
 - Picks are regenerated from the stored feeds + lookup cache after every refresh. A candidate must have a direct personal signal (MovieLens, Kinopoisk, IMDb Top Picks, or MyShows); a lone Criticker PSI or Letterboxd similarity score only amplifies an eligible candidate. Any title already rated on any connected site is excluded by IMDb ID or normalized title + year.
 
 ### Scoring

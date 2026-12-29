@@ -314,9 +314,9 @@ export function parseImdbTopPicksHtml(
     if (!text || found.has(tt)) continue;
     found.set(tt, { rank, tt, title: text });
   }
-  return [...found.values()]
-    .filter((item) => item.rank <= 12)
-    .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
+  return [...found.values()].sort(
+    (a, b) => a.rank - b.rank || a.title.localeCompare(b.title),
+  );
 }
 
 function findJsonLdItems(value: unknown, out: Record<string, unknown>[]): void {
