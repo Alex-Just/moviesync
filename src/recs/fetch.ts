@@ -63,24 +63,28 @@ const MOVIELENS_TAB_URL =
   "https://movielens.org/profile/settings/import-export";
 const MOVIELENS_FRONTPAGE_URL = "https://movielens.org/api/users/me/frontpage";
 const MOVIELENS_EXPLORE_URL = "https://movielens.org/api/movies/explore";
-const MOVIELENS_EXPLORE_PAGES = 3;
+const MOVIELENS_EXPLORE_PAGES = 9;
 const MOVIELENS_SEARCH_LIMIT = 8;
 
 const CRITICKER_TAB_URL = "https://www.criticker.com/ratings/";
 const CRITICKER_UNRATED_URL =
-  "https://www.criticker.com/films/?ratings=unrated&p=1";
-const CRITICKER_FEED_LIMIT = 60;
+  "https://www.criticker.com/films/?ratings=unrated";
+const CRITICKER_FEED_PAGES = 3;
+const CRITICKER_FEED_LIMIT = 180;
 
 const KINOPOISK_TAB_URL = "https://www.kinopoisk.ru/";
 const KINOPOISK_RECS_URL =
   "https://www.kinopoisk.ru/lists/movies/recommendation/";
+const KINOPOISK_RECS_PAGES = 3;
 
 const IMDB_TOP_PICKS_URL = "https://www.imdb.com/what-to-watch/top-picks/";
-const IMDB_TOP_PICK_LIMIT = 12;
+const IMDB_TOP_PICK_LIMIT = 36;
 
 const MYSHOWS_HOME_URL = "https://en.myshows.me/";
 const MYSHOWS_SESSION_URL = "https://en.myshows.me/api/session";
 const MYSHOWS_RPC_URL = "https://en.myshows.me/v3/rpc/";
+const MYSHOWS_RECOMMENDATION_LIMIT = 300;
+const MYSHOWS_FALLBACK_RECOMMENDATION_LIMIT = 100;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -248,9 +252,25 @@ export function createRecsFetchers(
         });
         if (minYear !== undefined) params.set("minYear", String(minYear));
         const label = `MovieLens explore page ${pageNo}${minYear !== undefined ? ` (from ${minYear})` : ""}`;
-        const parsed = parseMovieLensExploreJson(
-          await getJson(`${MOVIELENS_EXPLORE_URL}?${params.toString()}`, label),
-        );
+        let parsed: ReturnType<typeof parseMovieLensExploreJson>;
+        try {
+          parsed = parseMovieLensExploreJson(
+            await getJson(
+              `${MOVIELENS_EXPLORE_URL}?${params.toString()}`,
+              label,
+            ),
+          );
+        } catch (error) {
+          if (
+            pageNo > 1 &&
+            error instanceof SiteError &&
+            error.kind === "schema" &&
+            error.message.includes("is empty")
+          ) {
+            break;
+          }
+          throw error;
+        }
         for (const item of parsed) {
           mlRank += 1;
           add({ ...item, rank: mlRank });
@@ -268,19 +288,56 @@ export function createRecsFetchers(
 
   async function critickerFeed(): Promise<StoredSourceItem[]> {
     const page = await session.ensureTab("criticker", CRITICKER_TAB_URL);
-    const res = await pageFetch(page, CRITICKER_UNRATED_URL);
-    ensureHtmlOk(res, "Criticker unrated films");
-    const rows = parseCritickerListingPsiHtml(res.text).filter(
-      (row) => row.psi !== undefined,
-    );
-    if (rows.length === 0) {
-      throw new SiteError(
-        "schema",
-        "Criticker unrated films page had no PSI cards (session expired or layout changed)",
+    const rowsByLink = new Map<
+      string,
+      ReturnType<typeof parseCritickerListingPsiHtml>[number]
+    >();
+    for (
+      let pageNo = 1;
+      pageNo <= CRITICKER_FEED_PAGES && rowsByLink.size < CRITICKER_FEED_LIMIT;
+      pageNo += 1
+    ) {
+      let res: { status: number; text: string };
+      try {
+        res = await pageFetch(page, `${CRITICKER_UNRATED_URL}&p=${pageNo}`);
+        ensureHtmlOk(res, `Criticker unrated films page ${pageNo}`);
+      } catch (error) {
+        if (pageNo === 1) throw error;
+        break;
+      }
+      const rows = parseCritickerListingPsiHtml(res.text).filter(
+        (row) => row.psi !== undefined,
       );
+      if (rows.length === 0) {
+        if (pageNo === 1) {
+          throw new SiteError(
+            "schema",
+            "Criticker unrated films page had no PSI cards (session expired or layout changed)",
+          );
+        }
+        break;
+      }
+      let added = 0;
+      for (const row of rows) {
+        if (
+          rowsByLink.has(row.link) ||
+          rowsByLink.size >= CRITICKER_FEED_LIMIT
+        ) {
+          continue;
+        }
+        rowsByLink.set(row.link, row);
+        added += 1;
+      }
+      if (added === 0) break;
+      if (
+        pageNo < CRITICKER_FEED_PAGES &&
+        rowsByLink.size < CRITICKER_FEED_LIMIT
+      ) {
+        await sleep(300);
+      }
     }
     const fetchedAt = now().toISOString();
-    return rows.slice(0, CRITICKER_FEED_LIMIT).map((row) => {
+    return [...rowsByLink.values()].map((row) => {
       const payload: CrFeedItem = {
         title: row.title,
         kind: row.kind,
@@ -295,17 +352,41 @@ export function createRecsFetchers(
 
   async function kinopoiskFeed(): Promise<StoredSourceItem[]> {
     const page = await session.ensureTab("kinopoisk", KINOPOISK_TAB_URL);
-    const res = await pageFetch(page, KINOPOISK_RECS_URL);
-    ensureHtmlOk(res, "Kinopoisk recommendations");
-    const items = parseKinopoiskRecommendationsHtml(res.text);
-    if (items.length === 0) {
-      throw new SiteError(
-        "schema",
-        "Kinopoisk recommendations page had no title cards (session expired or layout changed)",
-      );
+    const byId = new Map<string, KpFeedItem>();
+    for (let pageNo = 1; pageNo <= KINOPOISK_RECS_PAGES; pageNo += 1) {
+      const url =
+        pageNo === 1
+          ? KINOPOISK_RECS_URL
+          : `${KINOPOISK_RECS_URL}?page=${pageNo}`;
+      let res: { status: number; text: string };
+      try {
+        res = await pageFetch(page, url);
+        ensureHtmlOk(res, `Kinopoisk recommendations page ${pageNo}`);
+      } catch (error) {
+        if (pageNo === 1) throw error;
+        break;
+      }
+      const items = parseKinopoiskRecommendationsHtml(res.text);
+      if (items.length === 0) {
+        if (pageNo === 1) {
+          throw new SiteError(
+            "schema",
+            "Kinopoisk recommendations page had no title cards (session expired or layout changed)",
+          );
+        }
+        break;
+      }
+      let added = 0;
+      for (const item of items) {
+        if (byId.has(item.kpId)) continue;
+        byId.set(item.kpId, { ...item, rank: byId.size + 1 });
+        added += 1;
+      }
+      if (added === 0) break;
+      if (pageNo < KINOPOISK_RECS_PAGES) await sleep(300);
     }
     const fetchedAt = now().toISOString();
-    return items.map((item: KpFeedItem) =>
+    return [...byId.values()].map((item: KpFeedItem) =>
       stored("kinopoisk", item.kpId, item, fetchedAt),
     );
   }
@@ -332,7 +413,8 @@ export function createRecsFetchers(
     }
     const fetchedAt = now().toISOString();
     const items: StoredSourceItem[] = [];
-    for (const [index, pick] of picks.slice(0, IMDB_TOP_PICK_LIMIT).entries()) {
+    const selected = picks.slice(0, IMDB_TOP_PICK_LIMIT);
+    for (const [index, pick] of selected.entries()) {
       const res = await pageFetch(
         page,
         `https://www.imdb.com/title/${pick.tt}/`,
@@ -347,7 +429,7 @@ export function createRecsFetchers(
         title: detail.title || pick.title,
       };
       items.push(stored("imdb", tt, item, fetchedAt));
-      if (index < picks.length - 1) await sleep(250);
+      if (index < selected.length - 1) await sleep(250);
     }
     return items;
   }
@@ -370,47 +452,69 @@ export function createRecsFetchers(
     if (!token) {
       throw new SiteError("auth", "MyShows session refresh returned no token");
     }
-    const rpcRes = await pageFetch(page, MYSHOWS_RPC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        "x-apisrv-sql": "true",
-        Authorization2: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "recommendation.Get",
-        params: { count: 100 },
-      }),
-    });
-    const envelope = asRecord(ensureJsonOk(rpcRes, "MyShows recommendations"));
-    const error = asRecord(envelope?.error);
-    if (error) {
-      const code = typeof error.code === "number" ? error.code : undefined;
-      const message =
-        typeof error.message === "string" && error.message.trim() !== ""
-          ? error.message.trim()
-          : "unknown error";
-      if (code === 401 || code === 403) {
+    const requestRecommendations = async (
+      count: number,
+    ): Promise<MsFeedItem[]> => {
+      const rpcRes = await pageFetch(page, MYSHOWS_RPC_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "x-apisrv-sql": "true",
+          Authorization2: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "recommendation.Get",
+          params: { count },
+        }),
+      });
+      const envelope = asRecord(
+        ensureJsonOk(rpcRes, "MyShows recommendations"),
+      );
+      const error = asRecord(envelope?.error);
+      if (error) {
+        const code = typeof error.code === "number" ? error.code : undefined;
+        const message =
+          typeof error.message === "string" && error.message.trim() !== ""
+            ? error.message.trim()
+            : "unknown error";
+        if (code === 401 || code === 403) {
+          throw new SiteError(
+            "auth",
+            `MyShows API rejected the session: ${message}`,
+          );
+        }
+        if (code === 429) {
+          throw new SiteError("rate_limit", `MyShows rate-limited: ${message}`);
+        }
+        throw new SiteError("rejected", `MyShows API error: ${message}`);
+      }
+      if (!envelope || !("result" in envelope)) {
         throw new SiteError(
-          "auth",
-          `MyShows API rejected the session: ${message}`,
+          "schema",
+          "MyShows recommendation response is missing result",
         );
       }
-      if (code === 429) {
-        throw new SiteError("rate_limit", `MyShows rate-limited: ${message}`);
+      return parseMyshowsRecommendations(envelope.result);
+    };
+    let items: MsFeedItem[];
+    try {
+      items = await requestRecommendations(MYSHOWS_RECOMMENDATION_LIMIT);
+    } catch (error) {
+      if (
+        error instanceof SiteError &&
+        error.kind === "rejected" &&
+        error.message.startsWith("MyShows API error:")
+      ) {
+        items = await requestRecommendations(
+          MYSHOWS_FALLBACK_RECOMMENDATION_LIMIT,
+        );
+      } else {
+        throw error;
       }
-      throw new SiteError("rejected", `MyShows API error: ${message}`);
     }
-    if (!envelope || !("result" in envelope)) {
-      throw new SiteError(
-        "schema",
-        "MyShows recommendation response is missing result",
-      );
-    }
-    const items = parseMyshowsRecommendations(envelope.result);
     const fetchedAt = now().toISOString();
     return items.map((item: MsFeedItem) =>
       stored("myshows", item.showId, item, fetchedAt),
